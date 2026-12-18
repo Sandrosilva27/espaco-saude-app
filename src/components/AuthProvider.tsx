@@ -27,6 +27,12 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+interface ServerSessionPayload {
+  authenticated?: boolean;
+  adminSdkConfigured?: boolean;
+  role?: UserRole | null;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const configured = isFirebaseConfigured();
   const [user, setUser] = useState<User | null>(null);
@@ -44,12 +50,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const resolved = await resolveUserSession(firebaseUser);
+      const [resolved, serverRes] = await Promise.all([
+        resolveUserSession(firebaseUser),
+        fetch("/api/auth/session", { cache: "no-store" })
+          .then((res) => (res.ok ? (res.json() as Promise<ServerSessionPayload>) : null))
+          .catch(() => null),
+      ]);
+
+      // Quando o Admin SDK está ativo no servidor, o papel confiável vem exclusivamente do servidor
+      let confirmedRole: UserRole = "patient";
+      if (serverRes?.adminSdkConfigured) {
+        confirmedRole =
+          serverRes.authenticated && serverRes.role === "admin" ? "admin" : "patient";
+      } else {
+        // Sem Admin SDK configurado no servidor, nunca eleva para admin no cliente (fail-closed)
+        confirmedRole = "patient";
+      }
+
       setUser(firebaseUser);
-      setRole(resolved.role);
-      setProfile(resolved.profile);
+      setRole(confirmedRole);
+      setProfile(
+        resolved.profile ? { ...resolved.profile, role: confirmedRole } : null
+      );
       setLoading(false);
-      return resolved.role;
+      return confirmedRole;
     } catch {
       setUser(firebaseUser);
       setRole("patient");
@@ -85,6 +109,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [syncUser]);
 
   const logout = useCallback(async () => {
+    try {
+      await fetch("/api/auth/session", { method: "DELETE" });
+    } catch {
+      // Segue para encerrar sessão local mesmo em falha transitória de rede
+    }
     await signOutUser();
     setUser(null);
     setRole(null);

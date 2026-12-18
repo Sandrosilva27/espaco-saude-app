@@ -19,7 +19,9 @@ import {
   registerPatient,
   sendPasswordReset,
   signInWithEmail,
+  signOutUser,
 } from "@/lib/firebase/auth-service";
+import type { UserRole } from "@/lib/firebase/types";
 
 export type AuthTab = "login" | "register";
 export type AuthCardMode = "unified" | "admin-gate";
@@ -28,6 +30,13 @@ interface AuthSplitCardProps {
   initialTab?: AuthTab;
   mode?: AuthCardMode;
   onClose?: () => void;
+}
+
+interface SessionApiResponse {
+  authenticated?: boolean;
+  role?: UserRole;
+  redirectTo?: string;
+  error?: string;
 }
 
 export function AuthSplitCard({
@@ -73,6 +82,22 @@ export function AuthSplitCard({
     setShakeKey((k) => k + 1);
   };
 
+  const establishServerSession = async (idToken: string): Promise<SessionApiResponse> => {
+    const res = await fetch("/api/auth/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as SessionApiResponse;
+    if (!res.ok) {
+      throw new Error(
+        payload.error || "Não foi possível confirmar sua sessão no servidor."
+      );
+    }
+    return payload;
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -94,22 +119,43 @@ export function AuthSplitCard({
 
     setSubmitting(true);
     try {
-      const { role } = await signInWithEmail(loginEmail, loginPassword);
+      const { user } = await signInWithEmail(loginEmail, loginPassword);
+      const idToken = await user.getIdToken(true);
+
+      let sessionData: SessionApiResponse;
+      try {
+        sessionData = await establishServerSession(idToken);
+      } catch (serverError) {
+        await signOutUser();
+        triggerError(
+          serverError instanceof Error
+            ? serverError.message
+            : "Falha ao validar sessão no servidor."
+        );
+        return;
+      }
+
+      const confirmedRole = sessionData.role;
+      const redirectTo =
+        sessionData.redirectTo ||
+        (confirmedRole === "admin" ? "/admin" : "/paciente");
+
       await refreshSession();
 
-      if (isAdminGate && role !== "admin") {
+      if (isAdminGate && confirmedRole !== "admin") {
         triggerError(
           "Esta conta não possui permissão de administrador. Redirecionando para a área do paciente..."
         );
         setTimeout(() => {
           router.replace("/paciente");
+          router.refresh();
         }, 1200);
         return;
       }
 
-      const target = role === "admin" ? "/admin" : "/paciente";
       onClose?.();
-      router.push(target);
+      router.push(redirectTo);
+      router.refresh();
     } catch (error) {
       triggerError(mapFirebaseAuthError(error));
     } finally {
@@ -185,7 +231,7 @@ export function AuthSplitCard({
 
     setSubmitting(true);
     try {
-      await registerPatient({
+      const { user } = await registerPatient({
         fullName,
         cpf,
         email,
@@ -193,9 +239,24 @@ export function AuthSplitCard({
         birthDate,
         password,
       });
+
+      const idToken = await user.getIdToken(true);
+      try {
+        await establishServerSession(idToken);
+      } catch (serverError) {
+        await signOutUser();
+        triggerError(
+          serverError instanceof Error
+            ? serverError.message
+            : "Conta criada, mas o servidor não pôde confirmar a sessão."
+        );
+        return;
+      }
+
       await refreshSession();
       onClose?.();
       router.push("/paciente");
+      router.refresh();
     } catch (error) {
       triggerError(mapFirebaseAuthError(error));
     } finally {
@@ -390,7 +451,7 @@ export function AuthSplitCard({
               disabled={submitting}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-70"
             >
-              <span>{submitting ? "Verificando acesso..." : "Entrar"}</span>
+              <span>{submitting ? "Verificando no servidor..." : "Entrar"}</span>
               {!submitting && <FlaticonIcon name="arrow-small-right" className="text-lg" />}
             </motion.button>
           </motion.form>
