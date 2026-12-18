@@ -16,19 +16,37 @@ export interface ServerSession {
   displayName: string | null;
 }
 
+const FIRESTORE_ROLE_TIMEOUT_MS = 3000;
+
 export async function resolveServerRole(
   uid: string,
   decodedClaims: Record<string, unknown>
 ): Promise<{ role: UserRole; displayName: string | null }> {
   const hasAdminClaim =
     decodedClaims.role === "admin" || decodedClaims.admin === true;
+  const claimName =
+    typeof decodedClaims.name === "string" ? decodedClaims.name : null;
+
+  // Custom Claim já verificada criptograficamente: evita round-trip ao Firestore
+  if (hasAdminClaim) {
+    return {
+      role: "admin",
+      displayName: claimName,
+    };
+  }
 
   let docRole: string | undefined;
   let docName: string | null = null;
 
   try {
-    const docSnap = await getAdminDb().collection("users").doc(uid).get();
-    if (docSnap.exists) {
+    const docSnap = await Promise.race([
+      getAdminDb().collection("users").doc(uid).get(),
+      new Promise<null>((resolve) =>
+        setTimeout(() => resolve(null), FIRESTORE_ROLE_TIMEOUT_MS)
+      ),
+    ]);
+
+    if (docSnap && docSnap.exists) {
       const data = docSnap.data();
       docRole = typeof data?.role === "string" ? data.role : undefined;
       docName = typeof data?.fullName === "string" ? data.fullName : null;
@@ -37,8 +55,8 @@ export async function resolveServerRole(
     docRole = undefined;
   }
 
-  // Sincroniza Custom Claim automaticamente se o documento Firestore já marcar admin
-  if (docRole === "admin" && !hasAdminClaim) {
+  // Sincroniza Custom Claim se o documento Firestore já marcar admin
+  if (docRole === "admin") {
     try {
       await getAdminAuth().setCustomUserClaims(uid, {
         role: "admin",
@@ -49,11 +67,7 @@ export async function resolveServerRole(
     }
   }
 
-  const role: UserRole =
-    hasAdminClaim || docRole === "admin" ? "admin" : "patient";
-
-  const claimName =
-    typeof decodedClaims.name === "string" ? decodedClaims.name : null;
+  const role: UserRole = docRole === "admin" ? "admin" : "patient";
 
   return {
     role,

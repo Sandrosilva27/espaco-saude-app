@@ -92,7 +92,8 @@ export function AuthSplitCard({
     const payload = (await res.json().catch(() => ({}))) as SessionApiResponse;
     if (!res.ok) {
       throw new Error(
-        payload.error || "Não foi possível confirmar sua sessão no servidor."
+        payload.error ||
+          `Não foi possível confirmar sua sessão no servidor (HTTP ${res.status}).`
       );
     }
     return payload;

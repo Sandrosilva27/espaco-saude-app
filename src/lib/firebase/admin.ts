@@ -1,10 +1,16 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from "firebase-admin/firestore";
 
 if (typeof window !== "undefined") {
   throw new Error("src/lib/firebase/admin.ts só pode ser importado no servidor.");
 }
+
+let cachedAdminDb: Firestore | null = null;
 
 function normalizePrivateKey(raw?: string): string {
   if (!raw) return "";
@@ -15,7 +21,10 @@ function normalizePrivateKey(raw?: string): string {
   ) {
     key = key.slice(1, -1);
   }
-  return key.replace(/\\n/g, "\n");
+  return key
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n");
 }
 
 function getAdminCredentials() {
@@ -63,5 +72,13 @@ export function getAdminAuth(): Auth {
 }
 
 export function getAdminDb(): Firestore {
-  return getFirestore(getAdminApp());
+  if (cachedAdminDb) return cachedAdminDb;
+
+  const app = getAdminApp();
+  try {
+    cachedAdminDb = initializeFirestore(app, { preferRest: true });
+  } catch {
+    cachedAdminDb = getFirestore(app);
+  }
+  return cachedAdminDb;
 }

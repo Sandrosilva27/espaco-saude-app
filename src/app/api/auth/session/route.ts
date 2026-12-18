@@ -113,7 +113,30 @@ export async function POST(request: NextRequest) {
     });
 
     return response;
-  } catch {
+  } catch (err) {
+    const errorCode =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "unknown";
+    const errorMessage = err instanceof Error ? err.message : "";
+    console.error("[api/auth/session] POST error:", errorCode);
+
+    const isCredentialConfigError =
+      errorCode.includes("invalid-credential") ||
+      errorMessage.includes("PEM") ||
+      errorMessage.includes("private key") ||
+      errorMessage.includes("DECODER");
+
+    if (isCredentialConfigError) {
+      return NextResponse.json(
+        {
+          error:
+            "Credencial do servidor Firebase Admin inválida. Verifique FIREBASE_ADMIN_PRIVATE_KEY na Vercel.",
+        },
+        { status: 500, headers: NO_STORE_HEADERS }
+      );
+    }
+
     return NextResponse.json(
       { error: "Falha ao validar sua autenticação no servidor." },
       { status: 401, headers: NO_STORE_HEADERS }
