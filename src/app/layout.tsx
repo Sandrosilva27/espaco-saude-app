@@ -3,7 +3,6 @@ import { Plus_Jakarta_Sans } from "next/font/google";
 import "@flaticon/flaticon-uicons/css/solid/rounded.css";
 import "@flaticon/flaticon-uicons/css/regular/rounded.css";
 import "./globals.css";
-import { PreviewModeBar } from "@/components/PreviewModeBar";
 import { LgpdCookieBanner } from "@/components/LgpdCookieBanner";
 import { AuthProvider } from "@/components/AuthProvider";
 
@@ -32,7 +31,6 @@ export default function RootLayout({
     <html lang="pt-BR" className={plusJakarta.variable}>
       <body className="min-h-screen bg-[#f5f8ff] text-slate-900 antialiased selection:bg-blue-600 selection:text-white">
         <AuthProvider>
-          <PreviewModeBar />
           {children}
           <LgpdCookieBanner />
         </AuthProvider>
