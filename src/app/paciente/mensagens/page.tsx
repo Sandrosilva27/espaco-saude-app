@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "@/components/AuthProvider";
 import { usePatientData } from "@/components/PatientDataProvider";
@@ -10,11 +10,16 @@ import {
   markPatientMessagesAsRead,
   sendPatientMessage,
 } from "@/lib/firebase/patient-service";
+import {
+  isSoundMuted,
+  playNotificationChime,
+  setSoundMuted,
+} from "@/lib/sound/notification-chime";
 import type { ClinicMessage } from "@/lib/firebase/types";
 import { EASE_EMPHASIZED, EASE_PRIMARY, errorShake } from "@/lib/motion";
 
 const MAX_MESSAGE_LENGTH = 1000;
-const POLL_INTERVAL_MS = 12_000;
+const POLL_INTERVAL_MS = 3_500;
 
 const QUICK_SUGGESTIONS: { label: string; text: string }[] = [
   {
@@ -35,6 +40,38 @@ const QUICK_SUGGESTIONS: { label: string; text: string }[] = [
   },
 ];
 
+function formatDayKey(ms?: number): string {
+  if (!ms || !Number.isFinite(ms)) return "unknown";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(ms));
+}
+
+function formatDayLabel(dayKey: string): string {
+  if (dayKey === "unknown") return "Conversa";
+  const todayKey = formatDayKey(Date.now());
+  const yesterdayKey = formatDayKey(Date.now() - 86_400_000);
+  if (dayKey === todayKey) return "Hoje";
+  if (dayKey === yesterdayKey) return "Ontem";
+  const [y, m, d] = dayKey.split("-");
+  return y && m && d ? `${d}/${m}/${y}` : dayKey;
+}
+
+function formatBubbleTime(msg: ClinicMessage): string {
+  if (msg.createdAtMs && Number.isFinite(msg.createdAtMs)) {
+    return new Intl.DateTimeFormat("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date(msg.createdAtMs));
+  }
+  const parts = msg.timestamp.split(",");
+  return (parts[parts.length - 1] ?? msg.timestamp).trim();
+}
+
 export default function MensagensPage() {
   const { user, profile, loading: authLoading } = useAuth();
   const { clearUnreadMessages } = usePatientData();
@@ -45,14 +82,34 @@ export default function MensagensPage() {
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [hasNewBelow, setHasNewBelow] = useState(false);
 
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const inFlightRef = useRef(false);
+  const initializedRef = useRef(false);
+  const knownClinicMsgIdsRef = useRef<Set<string>>(new Set());
   const markingReadRef = useRef(false);
+  const isNearBottomRef = useRef(true);
   const previousCountRef = useRef(0);
+
+  useEffect(() => {
+    setMuted(isSoundMuted());
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    endOfMessagesRef.current?.scrollIntoView({ behavior, block: "end" });
+    setHasNewBelow(false);
+    isNearBottomRef.current = true;
+  }, []);
 
   const loadMessages = useCallback(
     async (uid: string, options?: { silent?: boolean; manual?: boolean }) => {
+      if (inFlightRef.current && options?.silent) return;
+      inFlightRef.current = true;
+
       if (options?.manual) {
         setRefreshing(true);
       } else if (!options?.silent) {
@@ -62,6 +119,38 @@ export default function MensagensPage() {
       try {
         const { messages: list, unreadCount } =
           await fetchPatientMessagesWithMeta(uid);
+
+        const currentClinicIds = new Set<string>();
+        let receivedNewClinicReply = false;
+
+        for (const msg of list) {
+          if (msg.sender === "clinic") {
+            currentClinicIds.add(msg.id);
+            if (
+              initializedRef.current &&
+              !knownClinicMsgIdsRef.current.has(msg.id)
+            ) {
+              receivedNewClinicReply = true;
+            }
+          }
+        }
+
+        if (!initializedRef.current) {
+          initializedRef.current = true;
+          knownClinicMsgIdsRef.current = currentClinicIds;
+        } else {
+          for (const id of currentClinicIds) {
+            knownClinicMsgIdsRef.current.add(id);
+          }
+
+          if (receivedNewClinicReply) {
+            playNotificationChime();
+            if (!isNearBottomRef.current) {
+              setHasNewBelow(true);
+            }
+          }
+        }
+
         setMessages(list);
 
         if (unreadCount > 0 && !markingReadRef.current) {
@@ -86,6 +175,7 @@ export default function MensagensPage() {
           setMessages([]);
         }
       } finally {
+        inFlightRef.current = false;
         if (options?.manual) {
           setRefreshing(false);
         } else if (!options?.silent) {
@@ -107,7 +197,7 @@ export default function MensagensPage() {
     void loadMessages(user.uid);
   }, [authLoading, user?.uid, loadMessages]);
 
-  // Atualização automática silenciosa enquanto a página está visível
+  // Atualização ao vivo (3.5s) enquanto a página está visível
   useEffect(() => {
     if (authLoading || !user?.uid) return;
     const uid = user.uid;
@@ -120,21 +210,58 @@ export default function MensagensPage() {
 
     const intervalId = window.setInterval(poll, POLL_INTERVAL_MS);
     document.addEventListener("visibilitychange", poll);
+    window.addEventListener("focus", poll);
 
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("focus", poll);
     };
   }, [authLoading, user?.uid, loadMessages]);
 
-  // Rola suavemente para a última mensagem ao carregar ou receber novas
+  // Rola suavemente para a última mensagem ao carregar ou receber novas (se perto do fim)
   useEffect(() => {
     if (loading) return;
-    const behavior =
-      previousCountRef.current === 0 ? "auto" : "smooth";
-    endOfMessagesRef.current?.scrollIntoView({ behavior, block: "end" });
+    if (previousCountRef.current === 0) {
+      scrollToBottom("auto");
+    } else if (isNearBottomRef.current) {
+      scrollToBottom("smooth");
+    }
     previousCountRef.current = messages.length;
-  }, [messages.length, loading]);
+  }, [messages.length, loading, scrollToBottom]);
+
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distance < 140;
+    isNearBottomRef.current = near;
+    if (near) setHasNewBelow(false);
+  };
+
+  const groupedMessages = useMemo(() => {
+    const groups: { dayKey: string; label: string; items: ClinicMessage[] }[] =
+      [];
+    for (const msg of messages) {
+      const dayKey = formatDayKey(msg.createdAtMs);
+      const last = groups[groups.length - 1];
+      if (last && last.dayKey === dayKey) {
+        last.items.push(msg);
+      } else {
+        groups.push({ dayKey, label: formatDayLabel(dayKey), items: [msg] });
+      }
+    }
+    return groups;
+  }, [messages]);
+
+  const handleToggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    setSoundMuted(next);
+    if (!next) {
+      playNotificationChime();
+    }
+  };
 
   const handleApplySuggestion = (text: string) => {
     setDraft(text);
@@ -173,7 +300,10 @@ export default function MensagensPage() {
       const sent = await sendPatientMessage(user.uid, senderName, trimmed);
       setMessages((prev) => [...prev, sent]);
       setDraft("");
-      textareaRef.current?.focus();
+      window.requestAnimationFrame(() => {
+        scrollToBottom("smooth");
+        textareaRef.current?.focus();
+      });
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -199,10 +329,10 @@ export default function MensagensPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-190px)] min-h-[560px] flex-col overflow-hidden rounded-[28px] border border-slate-200/80 bg-white shadow-sm">
+    <div className="relative flex h-[calc(100vh-190px)] min-h-[560px] flex-col overflow-hidden rounded-[28px] border border-slate-200/80 bg-white shadow-sm">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex min-w-0 items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/brand/emblem.png"
@@ -212,23 +342,51 @@ export default function MensagensPage() {
             className="h-11 w-11 shrink-0 rounded-full shadow-sm"
           />
           <div className="min-w-0">
-            <h1 className="truncate text-base font-extrabold text-slate-900">
-              Equipe Clínica Espaço Saúde
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-base font-extrabold text-slate-900">
+                Equipe Clínica Espaço Saúde
+              </h1>
+              <span className="hidden shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200/70 sm:inline-flex">
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                </span>
+                Ao vivo
+              </span>
+            </div>
             <p className="text-xs font-semibold text-emerald-700">
               Atendimento direto pelo aplicativo
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200/70 sm:inline-flex">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200/70 md:inline-flex">
             <FlaticonIcon
               name="shield-check"
               className="text-xs text-emerald-600"
             />
             Canal protegido
           </span>
+
+          <motion.button
+            whileTap={{ scale: 0.94 }}
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={muted ? "Ativar som de mensagens" : "Silenciar som de mensagens"}
+            title={muted ? "Ativar som de mensagens" : "Silenciar som de mensagens"}
+            className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
+              muted
+                ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-blue-700"
+            }`}
+          >
+            <FlaticonIcon
+              name={muted ? "volume-mute" : "volume"}
+              className="text-sm"
+            />
+          </motion.button>
+
           <motion.button
             whileTap={{ scale: 0.94 }}
             type="button"
@@ -256,14 +414,23 @@ export default function MensagensPage() {
           className="mt-0.5 shrink-0 text-sm text-sky-600"
         />
         <p>
-          <strong>Canal protegido</strong> para dúvidas e agendamentos. Suas
-          mensagens ficam salvas com segurança aqui no app. Em caso de emergência
+          <strong>Canal protegido</strong> para dúvidas e agendamentos. As
+          respostas chegam automaticamente aqui nesta tela. Em caso de emergência
           médica, ligue para o <strong>SAMU (192)</strong>.
         </p>
       </div>
 
       {/* Chat Area */}
-      <div className="flex flex-1 flex-col space-y-4 overflow-y-auto bg-[#fafcff] p-4 sm:p-5">
+      <div
+        ref={chatScrollRef}
+        onScroll={handleChatScroll}
+        style={{
+          backgroundImage:
+            "radial-gradient(rgba(59, 113, 247, 0.06) 1px, transparent 1px)",
+          backgroundSize: "20px 20px",
+        }}
+        className="flex flex-1 flex-col overflow-y-auto bg-[#f6f9ff] p-4 sm:p-5"
+      >
         {loading ? (
           <div className="my-auto flex flex-col items-center gap-2.5 text-slate-500">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
@@ -288,45 +455,86 @@ export default function MensagensPage() {
             </p>
           </motion.div>
         ) : (
-          messages.map((msg) => {
-            const isPatient = msg.sender === "patient";
-            return (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24, ease: EASE_EMPHASIZED }}
-                className={`flex flex-col ${
-                  isPatient ? "items-end" : "items-start"
-                }`}
-              >
-                <span className="mb-1 px-1.5 text-xs font-semibold text-slate-500">
-                  {isPatient ? "Você" : msg.senderName} • {msg.timestamp}
-                </span>
-                <div
-                  className={`max-w-[88%] rounded-3xl px-4 py-3 text-[15px] leading-relaxed shadow-xs sm:max-w-lg ${
-                    isPatient
-                      ? "rounded-br-md bg-[#d7f5e8] text-slate-900 ring-1 ring-emerald-200/70"
-                      : "rounded-bl-md bg-[#e3edff] text-slate-900 ring-1 ring-blue-200/70"
-                  }`}
-                >
-                  <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                  {isPatient && (
-                    <div className="mt-1.5 flex items-center justify-end gap-1 text-[11px] font-semibold text-emerald-800">
-                      <span>{msg.read ? "Lida pela clínica" : "Enviada"}</span>
-                      <FlaticonIcon
-                        name={msg.read ? "check-double" : "check"}
-                        className="text-xs"
-                      />
-                    </div>
-                  )}
+          <div className="flex flex-col space-y-5">
+            {groupedMessages.map((group) => (
+              <div key={group.dayKey} className="space-y-3">
+                <div className="flex justify-center">
+                  <span className="rounded-full border border-slate-200/80 bg-white/95 px-3.5 py-1 text-[11px] font-bold text-slate-600 shadow-2xs">
+                    {group.label}
+                  </span>
                 </div>
-              </motion.div>
-            );
-          })
+
+                {group.items.map((msg) => {
+                  const isPatient = msg.sender === "patient";
+                  return (
+                    <motion.div
+                      key={msg.id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, ease: EASE_EMPHASIZED }}
+                      className={`flex flex-col ${
+                        isPatient ? "items-end" : "items-start"
+                      }`}
+                    >
+                      <span className="mb-1 px-1.5 text-xs font-semibold text-slate-500">
+                        {isPatient ? "Você" : msg.senderName}
+                      </span>
+                      <div
+                        className={`max-w-[88%] rounded-3xl px-4 py-3 text-[15px] leading-relaxed shadow-xs sm:max-w-lg ${
+                          isPatient
+                            ? "rounded-br-md bg-[#d7f5e8] text-slate-900 ring-1 ring-emerald-200/70"
+                            : "rounded-bl-md bg-white text-slate-900 ring-1 ring-slate-200/90"
+                        }`}
+                      >
+                        <p className="whitespace-pre-wrap break-words">
+                          {msg.text}
+                        </p>
+                        <div
+                          className={`mt-1.5 flex items-center justify-end gap-1.5 text-[11px] font-semibold ${
+                            isPatient ? "text-emerald-800" : "text-slate-400"
+                          }`}
+                        >
+                          <span>{formatBubbleTime(msg)}</span>
+                          {isPatient && (
+                            <>
+                              <span>•</span>
+                              <span>
+                                {msg.read ? "Lida pela clínica" : "Enviada"}
+                              </span>
+                              <FlaticonIcon
+                                name={msg.read ? "check-double" : "check"}
+                                className="text-xs"
+                              />
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
         )}
         <div ref={endOfMessagesRef} />
       </div>
+
+      {/* Floating Scroll to New Reply Button */}
+      <AnimatePresence>
+        {hasNewBelow && (
+          <motion.button
+            initial={{ opacity: 0, y: 12, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.94 }}
+            transition={{ duration: 0.2, ease: EASE_EMPHASIZED }}
+            type="button"
+            onClick={() => scrollToBottom("smooth")}
+            className="absolute bottom-40 right-5 z-10 inline-flex items-center gap-1.5 rounded-full bg-[#3b71f7] px-4 py-2 text-xs font-extrabold text-white shadow-lg shadow-blue-600/30 transition hover:bg-blue-700"
+          >
+            <span>↓ Nova resposta</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* Feedback de erro */}
       <AnimatePresence>

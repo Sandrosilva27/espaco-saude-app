@@ -33,7 +33,12 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, profile, loading, isAdmin, logout } = useAuth();
-  const { appointments, unreadMessagesCount } = usePatientData();
+  const {
+    appointments,
+    unreadMessagesCount,
+    incomingMessageNotification,
+    dismissIncomingNotification,
+  } = usePatientData();
   const configured = isFirebaseConfigured();
   const [notifOpen, setNotifOpen] = useState(false);
   const [dockVisible, setDockVisible] = useState(true);
@@ -50,6 +55,20 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
     setDockVisible(true);
     lastScrollY.current = window.scrollY || 0;
   }, [pathname]);
+
+  useEffect(() => {
+    if (!incomingMessageNotification) return;
+    if (pathname.startsWith("/paciente/mensagens")) {
+      dismissIncomingNotification();
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      dismissIncomingNotification();
+    }, 12_000);
+
+    return () => window.clearTimeout(timerId);
+  }, [incomingMessageNotification, pathname, dismissIncomingNotification]);
 
   useMotionValueEvent(scrollY, "change", (latest) => {
     if (latest <= 24) {
@@ -372,6 +391,66 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </motion.nav>
+
+      {/* Floating Live Clinic Reply Banner (elderly-friendly high contrast) */}
+      <AnimatePresence>
+        {incomingMessageNotification &&
+          !pathname.startsWith("/paciente/mensagens") && (
+            <motion.div
+              key={incomingMessageNotification.id}
+              initial={{ opacity: 0, y: -18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -14, scale: 0.96 }}
+              transition={{ duration: 0.28, ease: EASE_EMPHASIZED }}
+              role="status"
+              className="fixed left-4 right-4 top-4 z-50 mx-auto max-w-md rounded-3xl border-2 border-blue-200 bg-white p-4 shadow-2xl shadow-blue-950/20 sm:left-auto sm:right-5 sm:top-5"
+            >
+              <div className="flex items-start gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/brand/emblem.png"
+                  alt="Clínica Espaço Saúde"
+                  width={44}
+                  height={44}
+                  className="h-11 w-11 shrink-0 rounded-full shadow-sm"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-blue-700">
+                    Nova resposta da Clínica
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-sm font-medium leading-snug text-slate-800">
+                    {incomingMessageNotification.text}
+                  </p>
+                  <div className="mt-3 flex items-center gap-2">
+                    <Link
+                      href="/paciente/mensagens"
+                      onClick={dismissIncomingNotification}
+                      className="inline-flex items-center gap-1.5 rounded-2xl bg-[#3b71f7] px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-blue-700"
+                    >
+                      <FlaticonIcon name="comment-medical" className="text-xs" />
+                      <span>Ver mensagem</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={dismissIncomingNotification}
+                      className="rounded-2xl px-3 py-2 text-xs font-bold text-slate-500 transition hover:bg-slate-100"
+                    >
+                      Fechar
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissIncomingNotification}
+                  aria-label="Fechar aviso de mensagem"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"
+                >
+                  <FlaticonIcon name="cross-small" className="text-sm" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+      </AnimatePresence>
 
       {/* Reminders Drawer */}
       <AnimatePresence>

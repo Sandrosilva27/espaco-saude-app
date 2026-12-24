@@ -81,12 +81,17 @@ export async function GET() {
       })
       .sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
 
-    const unreadCount = messages.filter(
+    const unreadMessages = messages.filter(
       (msg) => msg.sender === "clinic" && !msg.read
-    ).length;
+    );
+    const unreadCount = unreadMessages.length;
+    const latestUnread =
+      unreadMessages.length > 0
+        ? unreadMessages[unreadMessages.length - 1]
+        : null;
 
     return NextResponse.json(
-      { messages, unreadCount },
+      { messages, unreadCount, latestUnread },
       { status: 200, headers: SECURITY_API_HEADERS }
     );
   } catch {

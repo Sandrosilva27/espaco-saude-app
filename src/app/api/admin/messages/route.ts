@@ -10,7 +10,11 @@ import {
   isValidDocId,
   readSafeJsonBody,
 } from "@/lib/security/request-guard";
-import type { AdminMessageThread, ClinicMessage } from "@/lib/firebase/types";
+import type {
+  AdminMessageThread,
+  ClinicMessage,
+  UnreadMessageSummary,
+} from "@/lib/firebase/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -93,6 +97,7 @@ export async function GET(request: NextRequest) {
   const auth = await authorizeAdmin();
   if (!auth.ok) return auth.response;
 
+  const summaryOnly = request.nextUrl.searchParams.get("summary") === "1";
   const patientIdFilter = request.nextUrl.searchParams.get("patientId")?.trim();
   if (patientIdFilter && !isValidDocId(patientIdFilter)) {
     return NextResponse.json(
@@ -103,6 +108,63 @@ export async function GET(request: NextRequest) {
 
   try {
     const db = getAdminDb();
+
+    if (summaryOnly) {
+      const snap = await db
+        .collection("messages")
+        .where("sender", "==", "patient")
+        .get();
+
+      const unreadDocs = snap.docs.filter(
+        (doc) => doc.data()?.read !== true
+      );
+      const totalUnread = unreadDocs.length;
+
+      let latestUnread: UnreadMessageSummary | null = null;
+      if (unreadDocs.length > 0) {
+        const newestDoc = unreadDocs.reduce((best, curr) => {
+          const bestMs =
+            typeof best.data()?.createdAtMs === "number"
+              ? (best.data().createdAtMs as number)
+              : 0;
+          const currMs =
+            typeof curr.data()?.createdAtMs === "number"
+              ? (curr.data().createdAtMs as number)
+              : 0;
+          return currMs > bestMs ? curr : best;
+        });
+
+        const data = newestDoc.data() as Record<string, unknown>;
+        const pid = typeof data.patientId === "string" ? data.patientId : "";
+        let patientName =
+          typeof data.senderName === "string" && data.senderName.trim()
+            ? data.senderName.trim()
+            : "Paciente";
+
+        if (pid && isValidDocId(pid)) {
+          const userSnap = await db.collection("users").doc(pid).get().catch(() => null);
+          const dbName = userSnap?.exists ? userSnap.data()?.fullName : null;
+          if (typeof dbName === "string" && dbName.trim()) {
+            patientName = dbName.trim();
+          }
+        }
+
+        latestUnread = {
+          id: newestDoc.id,
+          patientId: pid,
+          patientName,
+          text: unsealField(data.text),
+          timestamp: typeof data.timestamp === "string" ? data.timestamp : "",
+          createdAtMs: typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
+        };
+      }
+
+      return NextResponse.json(
+        { totalUnread, latestUnread },
+        { status: 200, headers: SECURITY_API_HEADERS }
+      );
+    }
+
     const [patientsSnap, messagesSnap] = await Promise.all([
       db.collection("users").where("role", "==", "patient").get(),
       patientIdFilter
@@ -175,6 +237,8 @@ export async function GET(request: NextRequest) {
     }
 
     const threads: AdminMessageThread[] = [];
+    let latestUnread: UnreadMessageSummary | null = null;
+
     for (const [patientId, rawMessages] of grouped.entries()) {
       const messages = rawMessages.sort(
         (a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0)
@@ -186,9 +250,23 @@ export async function GET(request: NextRequest) {
       const fallbackName =
         messages.find((m) => m.sender === "patient")?.senderName || "Paciente";
       const patientName = profile?.fullName || fallbackName;
-      const unreadCount = messages.filter(
+      const unreadMessages = messages.filter(
         (m) => m.sender === "patient" && !m.read
-      ).length;
+      );
+
+      for (const unread of unreadMessages) {
+        const ms = unread.createdAtMs ?? 0;
+        if (!latestUnread || ms > latestUnread.createdAtMs) {
+          latestUnread = {
+            id: unread.id,
+            patientId,
+            patientName,
+            text: unread.text,
+            timestamp: unread.timestamp,
+            createdAtMs: ms,
+          };
+        }
+      }
 
       threads.push({
         patientId,
@@ -196,7 +274,7 @@ export async function GET(request: NextRequest) {
         patientInitials: profile?.avatarInitials || buildInitials(patientName),
         patientPhone: profile?.phone || "",
         patientEmail: profile?.email || "",
-        unreadCount,
+        unreadCount: unreadMessages.length,
         lastMessageText: lastMsg.text,
         lastMessageTimestamp: lastMsg.timestamp,
         lastMessageSender: lastMsg.sender,
@@ -209,7 +287,7 @@ export async function GET(request: NextRequest) {
     const totalUnread = threads.reduce((acc, t) => acc + t.unreadCount, 0);
 
     return NextResponse.json(
-      { threads, totalUnread },
+      { threads, totalUnread, latestUnread },
       { status: 200, headers: SECURITY_API_HEADERS }
     );
   } catch {

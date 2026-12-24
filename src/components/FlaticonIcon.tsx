@@ -61,6 +61,8 @@ import {
   Syringe,
   User,
   Users,
+  Volume2,
+  VolumeX,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -132,7 +134,9 @@ export type FlaticonIconName =
   | "exclamation"
   | "info"
   | "syringe"
-  | "capsules";
+  | "capsules"
+  | "volume"
+  | "volume-mute";
 
 const ICON_MAP: Record<FlaticonIconName, LucideIcon> = {
   home: Home,
@@ -200,6 +204,8 @@ const ICON_MAP: Record<FlaticonIconName, LucideIcon> = {
   info: Info,
   syringe: Syringe,
   capsules: Pill,
+  volume: Volume2,
+  "volume-mute": VolumeX,
 };
 
 const FILLED_ON_SOLID = new Set<FlaticonIconName>(["heart", "bookmark", "star"]);

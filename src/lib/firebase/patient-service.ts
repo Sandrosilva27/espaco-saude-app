@@ -93,20 +93,32 @@ export async function fetchClinicPosts(): Promise<ClinicPost[]> {
 
 export async function fetchPatientMessagesWithMeta(
   uid: string
-): Promise<{ messages: ClinicMessage[]; unreadCount: number }> {
-  if (!uid) return { messages: [], unreadCount: 0 };
+): Promise<{
+  messages: ClinicMessage[];
+  unreadCount: number;
+  latestUnread: ClinicMessage | null;
+}> {
+  if (!uid) return { messages: [], unreadCount: 0, latestUnread: null };
   const res = await fetch("/api/patient/messages", { cache: "no-store" });
-  if (!res.ok) return { messages: [], unreadCount: 0 };
+  if (!res.ok) return { messages: [], unreadCount: 0, latestUnread: null };
   const data = (await res.json()) as {
     messages?: ClinicMessage[];
     unreadCount?: number;
+    latestUnread?: ClinicMessage | null;
   };
   const messages = Array.isArray(data.messages) ? data.messages : [];
+  const unreadMessages = messages.filter((m) => m.sender === "clinic" && !m.read);
   const unreadCount =
     typeof data.unreadCount === "number"
       ? data.unreadCount
-      : messages.filter((m) => m.sender === "clinic" && !m.read).length;
-  return { messages, unreadCount };
+      : unreadMessages.length;
+  const latestUnread =
+    data.latestUnread !== undefined
+      ? data.latestUnread
+      : unreadMessages.length > 0
+      ? unreadMessages[unreadMessages.length - 1]
+      : null;
+  return { messages, unreadCount, latestUnread };
 }
 
 export async function fetchPatientMessages(

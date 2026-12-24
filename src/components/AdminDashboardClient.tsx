@@ -1,28 +1,37 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "@/components/AuthProvider";
-import { AdminMessagesPanel } from "@/components/AdminMessagesPanel";
 import { AdminPatientChartModal } from "@/components/AdminPatientChartModal";
 import { BrandLogo } from "@/components/BrandLogo";
 import { FlaticonIcon, type FlaticonIconName } from "@/components/FlaticonIcon";
 import { calculateProfileCompletion } from "@/lib/clinic-catalog";
+import {
+  isSoundMuted,
+  playNotificationChime,
+  setSoundMuted,
+} from "@/lib/sound/notification-chime";
 import type {
   Appointment,
   AppointmentStatus,
   PatientProfile,
+  UnreadMessageSummary,
 } from "@/lib/firebase/types";
 import { maskCPF, onlyDigits } from "@/lib/validators";
 import {
+  EASE_EMPHASIZED,
   TRANSITION_SPRING_PILL,
   cardEntrance,
   modalBackdrop,
   modalPanel,
   staggerContainer,
 } from "@/lib/motion";
+
+const SUMMARY_POLL_INTERVAL_MS = 5_000;
+const BASE_ADMIN_TITLE = "Painel Admin • Clínica Espaço Saúde";
 
 const STATUS_BADGES: Record<AppointmentStatus, { label: string; cls: string }> = {
   confirmada: { label: "Confirmada", cls: "bg-blue-50 text-blue-700 ring-blue-200" },
@@ -62,12 +71,103 @@ export function AdminDashboardClient({
   const [unreadMessagesCount, setUnreadMessagesCount] = useState<number>(
     initialUnreadMessagesCount
   );
-  const [chatTargetPatientId, setChatTargetPatientId] = useState<string | null>(
-    null
-  );
-  const [activeTab, setActiveTab] = useState<
-    "agenda" | "pacientes" | "mensagens"
-  >("agenda");
+  const [liveMessageAlert, setLiveMessageAlert] =
+    useState<UnreadMessageSummary | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [activeTab, setActiveTab] = useState<"agenda" | "pacientes">("agenda");
+  const summaryInFlightRef = useRef(false);
+  const summaryInitializedRef = useRef(false);
+  const lastSeenUnreadIdRef = useRef<string | null>(null);
+  const alertTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setMuted(isSoundMuted());
+  }, []);
+
+  useEffect(() => {
+    document.title =
+      unreadMessagesCount > 0
+        ? `(${unreadMessagesCount}) ${BASE_ADMIN_TITLE}`
+        : BASE_ADMIN_TITLE;
+    return () => {
+      document.title = "Clínica Espaço Saúde — Cuidando de você e da sua família";
+    };
+  }, [unreadMessagesCount]);
+
+  const pollMessageSummary = useCallback(async () => {
+    if (summaryInFlightRef.current) return;
+    summaryInFlightRef.current = true;
+    try {
+      const res = await fetch("/api/admin/messages?summary=1", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+
+      const data = (await res.json()) as {
+        totalUnread?: number;
+        latestUnread?: UnreadMessageSummary | null;
+      };
+
+      if (typeof data.totalUnread === "number") {
+        setUnreadMessagesCount(data.totalUnread);
+      }
+
+      const latest = data.latestUnread ?? null;
+      if (!summaryInitializedRef.current) {
+        summaryInitializedRef.current = true;
+        lastSeenUnreadIdRef.current = latest?.id ?? null;
+        return;
+      }
+
+      if (latest && latest.id !== lastSeenUnreadIdRef.current) {
+        lastSeenUnreadIdRef.current = latest.id;
+        setLiveMessageAlert(latest);
+        playNotificationChime();
+        if (alertTimerRef.current) {
+          window.clearTimeout(alertTimerRef.current);
+        }
+        alertTimerRef.current = window.setTimeout(() => {
+          setLiveMessageAlert(null);
+        }, 10_000);
+      } else if (!latest) {
+        lastSeenUnreadIdRef.current = null;
+      }
+    } finally {
+      summaryInFlightRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void pollMessageSummary();
+
+    const poll = () => {
+      if (document.visibilityState === "visible") {
+        void pollMessageSummary();
+      }
+    };
+
+    const intervalId = window.setInterval(poll, SUMMARY_POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("focus", poll);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("focus", poll);
+      if (alertTimerRef.current) {
+        window.clearTimeout(alertTimerRef.current);
+      }
+    };
+  }, [pollMessageSummary]);
+
+  const handleToggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    setSoundMuted(next);
+    if (!next) {
+      playNotificationChime();
+    }
+  };
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"todos" | AppointmentStatus>("todos");
   const [patientSearch, setPatientSearch] = useState("");
@@ -159,7 +259,7 @@ export function AdminDashboardClient({
       const [appointmentsRes, patientsRes, messagesRes] = await Promise.all([
         fetch("/api/admin/appointments", { cache: "no-store" }),
         fetch("/api/admin/patients", { cache: "no-store" }),
-        fetch("/api/admin/messages", { cache: "no-store" }),
+        fetch("/api/admin/messages?summary=1", { cache: "no-store" }),
       ]);
 
       if (!appointmentsRes.ok) {
@@ -291,6 +391,7 @@ export function AdminDashboardClient({
     sub: string;
     icon: FlaticonIconName;
     accent: string;
+    highlight?: boolean;
     onClick?: () => void;
   }[] = [
     {
@@ -313,11 +414,19 @@ export function AdminDashboardClient({
       },
     },
     {
-      label: "Alertas Programados",
-      value: kpis.reminders,
-      sub: "Notifica paciente + admin",
-      icon: "bell-ring",
-      accent: "bg-sky-50 text-sky-600",
+      label: "Mensagens no App",
+      value: unreadMessagesCount,
+      sub:
+        unreadMessagesCount > 0
+          ? "Novas mensagens aguardando resposta"
+          : "Abrir fila de conversas →",
+      icon: "comment-medical",
+      accent:
+        unreadMessagesCount > 0
+          ? "bg-rose-50 text-rose-600"
+          : "bg-sky-50 text-sky-600",
+      highlight: unreadMessagesCount > 0,
+      onClick: () => router.push("/admin/mensagens"),
     },
     {
       label: "Pacientes Cadastrados",
@@ -345,6 +454,34 @@ export function AdminDashboardClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              <Link
+                href="/admin/mensagens"
+                className="relative inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563eb] to-sky-500 px-4 py-2 text-xs font-extrabold text-white shadow-lg shadow-blue-600/35 ring-1 ring-sky-300/40 transition hover:brightness-110 active:scale-[0.98]"
+              >
+                <FlaticonIcon name="comment-medical" className="text-sm" />
+                <span>Central de Mensagens</span>
+                {unreadMessagesCount > 0 && (
+                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-extrabold text-white ring-2 ring-white/90">
+                    {unreadMessagesCount > 99 ? "99+" : unreadMessagesCount}
+                  </span>
+                )}
+              </Link>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={muted ? "Ativar som de notificações" : "Silenciar notificações"}
+                title={muted ? "Ativar som de notificações" : "Silenciar notificações"}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                  muted
+                    ? "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                    : "border-white/15 bg-white/10 text-white hover:bg-white/20"
+                }`}
+              >
+                <FlaticonIcon
+                  name={muted ? "volume-mute" : "volume"}
+                  className="text-sm"
+                />
+              </button>
               <span className="hidden rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 md:inline-flex">
                 {adminUser.displayName || adminUser.email}
               </span>
@@ -447,12 +584,22 @@ export function AdminDashboardClient({
                       }
                     : undefined
                 }
-                className={`rounded-[24px] border border-slate-200/80 bg-white p-5 shadow-md shadow-blue-950/5 transition ${
+                className={`relative rounded-[24px] border bg-white p-5 shadow-md shadow-blue-950/5 transition ${
+                  kpi.highlight
+                    ? "border-rose-300 ring-2 ring-rose-500/15"
+                    : "border-slate-200/80"
+                } ${
                   clickable
-                    ? "cursor-pointer hover:border-blue-200 hover:shadow-lg active:scale-[0.99]"
+                    ? "cursor-pointer hover:border-blue-300 hover:shadow-lg active:scale-[0.99]"
                     : ""
                 }`}
               >
+                {kpi.highlight && (
+                  <span className="absolute right-4 top-4 flex h-2.5 w-2.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+                  </span>
+                )}
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-500">{kpi.label}</span>
                   <div
@@ -462,88 +609,94 @@ export function AdminDashboardClient({
                   </div>
                 </div>
                 <p className="mt-3 text-3xl font-extrabold text-slate-900">{kpi.value}</p>
-                <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
+                <p
+                  className={`mt-1 text-xs ${
+                    kpi.highlight
+                      ? "font-bold text-rose-600"
+                      : "text-slate-500"
+                  }`}
+                >
+                  {kpi.sub}
+                </p>
               </motion.div>
             );
           })}
         </motion.section>
 
-        {/* Primary Tab Switcher: Agenda & Retornos | Pacientes | Mensagens */}
-        <div className="inline-flex flex-wrap rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
-          {(
-            [
-              {
-                id: "agenda",
-                label: "Agenda & Retornos",
-                icon: "calendar-check",
-                count: appointments.length,
-                highlight: false,
-              },
-              {
-                id: "pacientes",
-                label: "Pacientes",
-                icon: "users",
-                count: patients.length,
-                highlight: false,
-              },
-              {
-                id: "mensagens",
-                label: "Mensagens",
-                icon: "comment-medical",
-                count: unreadMessagesCount,
-                highlight: unreadMessagesCount > 0,
-              },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
-                  active
-                    ? "text-white"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="admin-main-tab"
-                    transition={TRANSITION_SPRING_PILL}
-                    className="absolute inset-0 -z-10 rounded-xl bg-[#3b71f7] shadow-sm shadow-blue-600/25"
-                  />
-                )}
-                <FlaticonIcon name={tab.icon} className="text-sm" />
-                <span>{tab.label}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                    tab.highlight
-                      ? active
-                        ? "bg-white text-rose-600"
-                        : "bg-rose-500 text-white"
-                      : active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-600"
+        {/* Primary Tab Switcher + Dedicated Messages CTA */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
+            {(
+              [
+                {
+                  id: "agenda",
+                  label: "Agenda & Retornos",
+                  icon: "calendar-check",
+                  count: appointments.length,
+                },
+                {
+                  id: "pacientes",
+                  label: "Pacientes",
+                  icon: "users",
+                  count: patients.length,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                    active
+                      ? "text-white"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+                  {active && (
+                    <motion.span
+                      layoutId="admin-main-tab"
+                      transition={TRANSITION_SPRING_PILL}
+                      className="absolute inset-0 -z-10 rounded-xl bg-[#3b71f7] shadow-sm shadow-blue-600/25"
+                    />
+                  )}
+                  <FlaticonIcon name={tab.icon} className="text-sm" />
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <Link
+            href="/admin/mensagens"
+            className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-extrabold shadow-sm transition active:scale-[0.98] ${
+              unreadMessagesCount > 0
+                ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                : "border-blue-200 bg-white text-blue-700 hover:border-blue-300 hover:bg-blue-50"
+            }`}
+          >
+            <FlaticonIcon name="comment-medical" className="text-sm" />
+            <span>Abrir Mensagens (Tela Cheia)</span>
+            {unreadMessagesCount > 0 && (
+              <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-extrabold text-white">
+                {unreadMessagesCount}
+              </span>
+            )}
+            <FlaticonIcon name="arrow-up-right" className="text-xs" />
+          </Link>
         </div>
 
-        {/* Main Content: Messages Full-Width OR Agenda/Patients + Side Panel */}
-        {activeTab === "mensagens" ? (
-          <AdminMessagesPanel
-            patients={patients}
-            initialPatientId={chatTargetPatientId}
-            onUnreadCountChange={setUnreadMessagesCount}
-            onOpenPatientChart={(patientId) => setSelectedPatientId(patientId)}
-            onToast={showToast}
-          />
-        ) : (
+        {/* Main Content: Agenda/Patients + Side Panel */}
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left: Appointments OR Patients */}
           {activeTab === "agenda" ? (
@@ -964,8 +1117,56 @@ export function AdminDashboardClient({
             </section>
           </aside>
         </div>
-        )}
       </main>
+
+      {/* Floating Live Incoming Patient Message Alert */}
+      <AnimatePresence>
+        {liveMessageAlert && (
+          <motion.div
+            key={liveMessageAlert.id}
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            transition={{ duration: 0.26, ease: EASE_EMPHASIZED }}
+            role="status"
+            className="fixed bottom-5 right-5 z-50 w-[calc(100%-2.5rem)] max-w-sm rounded-3xl border border-emerald-200 bg-white p-4 shadow-2xl shadow-slate-900/20"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500 text-white shadow-sm">
+                <FlaticonIcon name="comment-medical" className="text-lg" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
+                  Nova mensagem de paciente
+                </p>
+                <p className="truncate text-sm font-extrabold text-slate-900">
+                  {liveMessageAlert.patientName}
+                </p>
+                <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">
+                  {liveMessageAlert.text}
+                </p>
+                <div className="mt-3 flex items-center gap-2">
+                  <Link
+                    href={`/admin/mensagens?paciente=${encodeURIComponent(liveMessageAlert.patientId)}`}
+                    onClick={() => setLiveMessageAlert(null)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563eb] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700"
+                  >
+                    <span>Responder agora</span>
+                    <FlaticonIcon name="arrow-small-right" className="text-sm" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setLiveMessageAlert(null)}
+                    className="rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                  >
+                    Dispensar
+                  </button>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modal: Ficha Completa do Paciente */}
       <AdminPatientChartModal
@@ -981,8 +1182,7 @@ export function AdminDashboardClient({
         }}
         onOpenMessages={(patientId) => {
           setSelectedPatientId(null);
-          setChatTargetPatientId(patientId);
-          setActiveTab("mensagens");
+          router.push(`/admin/mensagens?paciente=${encodeURIComponent(patientId)}`);
         }}
         busyAppointmentId={busyId}
       />

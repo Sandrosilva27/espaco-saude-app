@@ -125,3 +125,12 @@ export interface AdminMessageThread {
   lastMessageAtMs: number;
   messages: ClinicMessage[];
 }
+
+export interface UnreadMessageSummary {
+  id: string;
+  patientId: string;
+  patientName: string;
+  text: string;
+  timestamp: string;
+  createdAtMs: number;
+}
