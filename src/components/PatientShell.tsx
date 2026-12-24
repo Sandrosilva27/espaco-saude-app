@@ -33,7 +33,7 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, profile, loading, isAdmin, logout } = useAuth();
-  const { appointments } = usePatientData();
+  const { appointments, unreadMessagesCount } = usePatientData();
   const configured = isFirebaseConfigured();
   const [notifOpen, setNotifOpen] = useState(false);
   const [dockVisible, setDockVisible] = useState(true);
@@ -153,7 +153,27 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
                       variant={isActive ? "sr" : "rr"}
                       className="text-base"
                     />
-                    <span>{item.label}</span>
+                    <span className="flex-1">{item.label}</span>
+                    <AnimatePresence>
+                      {item.href === "/paciente/mensagens" &&
+                        unreadMessagesCount > 0 && (
+                          <motion.span
+                            key="desktop-unread-badge"
+                            initial={{ opacity: 0, scale: 0.7 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.7 }}
+                            transition={{ duration: 0.2, ease: EASE_EMPHASIZED }}
+                            aria-label={`${unreadMessagesCount} mensagens não lidas`}
+                            className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                              isActive
+                                ? "bg-white text-blue-700"
+                                : "bg-rose-500 text-white shadow-sm shadow-rose-500/30"
+                            }`}
+                          >
+                            {unreadMessagesCount > 99 ? "99+" : unreadMessagesCount}
+                          </motion.span>
+                        )}
+                    </AnimatePresence>
                   </Link>
                 );
               })}
@@ -320,13 +340,29 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
                 <motion.span
                   animate={{ scale: isActive ? 1.12 : 1, y: isActive ? -1 : 0 }}
                   transition={TRANSITION_SPRING_PILL}
-                  className="inline-flex"
+                  className="relative inline-flex"
                 >
                   <FlaticonIcon
                     name={item.icon}
                     variant={isActive ? "sr" : "rr"}
                     className="text-[19px] drop-shadow-[0_1px_2px_rgba(15,23,42,0.22)]"
                   />
+                  <AnimatePresence>
+                    {item.href === "/paciente/mensagens" &&
+                      unreadMessagesCount > 0 && (
+                        <motion.span
+                          key="mobile-unread-badge"
+                          initial={{ opacity: 0, scale: 0.6 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.6 }}
+                          transition={{ duration: 0.18, ease: EASE_EMPHASIZED }}
+                          aria-label={`${unreadMessagesCount} mensagens não lidas`}
+                          className="absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-extrabold leading-none text-white ring-2 ring-blue-600"
+                        >
+                          {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
+                        </motion.span>
+                      )}
+                  </AnimatePresence>
                 </motion.span>
                 <span className="mt-1 drop-shadow-[0_1px_1px_rgba(15,23,42,0.15)]">
                   {item.label}

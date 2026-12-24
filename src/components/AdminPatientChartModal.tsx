@@ -35,6 +35,7 @@ interface AdminPatientChartModalProps {
   onPatientUpdated: (updated: PatientProfile) => void;
   onConfirmAppointment?: (appointmentId: string) => void;
   onOpenReturnModal?: (appointment: Appointment) => void;
+  onOpenMessages?: (patientId: string) => void;
   busyAppointmentId?: string | null;
 }
 
@@ -74,6 +75,7 @@ export function AdminPatientChartModal({
   onPatientUpdated,
   onConfirmAppointment,
   onOpenReturnModal,
+  onOpenMessages,
   busyAppointmentId,
 }: AdminPatientChartModalProps) {
   const [notesDraft, setNotesDraft] = useState("");
@@ -238,6 +240,16 @@ export function AdminPatientChartModal({
 
                 {/* Quick Contact Actions */}
                 <div className="flex flex-wrap items-center gap-2">
+                  {onOpenMessages && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenMessages(patient.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-500/25 px-3 py-1.5 text-xs font-bold text-sky-100 ring-1 ring-sky-400/40 transition hover:bg-blue-500/40"
+                    >
+                      <FlaticonIcon name="comment-medical" className="text-xs" />
+                      <span>Mensagem no App</span>
+                    </button>
+                  )}
                   {whatsappHref && (
                     <a
                       href={whatsappHref}

@@ -91,14 +91,35 @@ export async function fetchClinicPosts(): Promise<ClinicPost[]> {
   }
 }
 
+export async function fetchPatientMessagesWithMeta(
+  uid: string
+): Promise<{ messages: ClinicMessage[]; unreadCount: number }> {
+  if (!uid) return { messages: [], unreadCount: 0 };
+  const res = await fetch("/api/patient/messages", { cache: "no-store" });
+  if (!res.ok) return { messages: [], unreadCount: 0 };
+  const data = (await res.json()) as {
+    messages?: ClinicMessage[];
+    unreadCount?: number;
+  };
+  const messages = Array.isArray(data.messages) ? data.messages : [];
+  const unreadCount =
+    typeof data.unreadCount === "number"
+      ? data.unreadCount
+      : messages.filter((m) => m.sender === "clinic" && !m.read).length;
+  return { messages, unreadCount };
+}
+
 export async function fetchPatientMessages(
   uid: string
 ): Promise<ClinicMessage[]> {
-  if (!uid) return [];
-  const res = await fetch("/api/patient/messages", { cache: "no-store" });
-  if (!res.ok) return [];
-  const data = (await res.json()) as { messages?: ClinicMessage[] };
-  return Array.isArray(data.messages) ? data.messages : [];
+  const { messages } = await fetchPatientMessagesWithMeta(uid);
+  return messages;
+}
+
+export async function markPatientMessagesAsRead(): Promise<void> {
+  await fetch("/api/patient/messages", {
+    method: "PATCH",
+  }).catch(() => null);
 }
 
 export async function sendPatientMessage(

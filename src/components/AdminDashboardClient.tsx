@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "@/components/AuthProvider";
+import { AdminMessagesPanel } from "@/components/AdminMessagesPanel";
 import { AdminPatientChartModal } from "@/components/AdminPatientChartModal";
 import { BrandLogo } from "@/components/BrandLogo";
 import { FlaticonIcon, type FlaticonIconName } from "@/components/FlaticonIcon";
@@ -38,6 +39,7 @@ interface AdminDashboardClientProps {
   initialAppointments: Appointment[];
   initialPatients?: PatientProfile[];
   initialPatientsCount: number;
+  initialUnreadMessagesCount?: number;
   adminUser: {
     uid: string;
     email: string | null;
@@ -49,6 +51,7 @@ export function AdminDashboardClient({
   initialAppointments,
   initialPatients = [],
   initialPatientsCount,
+  initialUnreadMessagesCount = 0,
   adminUser,
 }: AdminDashboardClientProps) {
   const router = useRouter();
@@ -56,7 +59,15 @@ export function AdminDashboardClient({
   const [appointments, setAppointments] = useState<Appointment[]>(initialAppointments);
   const [patients, setPatients] = useState<PatientProfile[]>(initialPatients);
   const [patientsCount, setPatientsCount] = useState<number>(initialPatientsCount);
-  const [activeTab, setActiveTab] = useState<"agenda" | "pacientes">("agenda");
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState<number>(
+    initialUnreadMessagesCount
+  );
+  const [chatTargetPatientId, setChatTargetPatientId] = useState<string | null>(
+    null
+  );
+  const [activeTab, setActiveTab] = useState<
+    "agenda" | "pacientes" | "mensagens"
+  >("agenda");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"todos" | AppointmentStatus>("todos");
   const [patientSearch, setPatientSearch] = useState("");
@@ -145,9 +156,10 @@ export function AdminDashboardClient({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      const [appointmentsRes, patientsRes] = await Promise.all([
+      const [appointmentsRes, patientsRes, messagesRes] = await Promise.all([
         fetch("/api/admin/appointments", { cache: "no-store" }),
         fetch("/api/admin/patients", { cache: "no-store" }),
+        fetch("/api/admin/messages", { cache: "no-store" }),
       ]);
 
       if (!appointmentsRes.ok) {
@@ -173,7 +185,16 @@ export function AdminDashboardClient({
         setPatientsCount(patientsData.patients.length);
       }
 
-      showToast("Agenda e pacientes atualizados.");
+      if (messagesRes.ok) {
+        const messagesData = (await messagesRes.json()) as {
+          totalUnread?: number;
+        };
+        if (typeof messagesData.totalUnread === "number") {
+          setUnreadMessagesCount(messagesData.totalUnread);
+        }
+      }
+
+      showToast("Agenda, pacientes e mensagens atualizados.");
     } catch {
       showToast("Falha de conexão ao atualizar dados.", "err");
     } finally {
@@ -447,8 +468,8 @@ export function AdminDashboardClient({
           })}
         </motion.section>
 
-        {/* Primary Tab Switcher: Agenda & Retornos | Pacientes */}
-        <div className="inline-flex rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
+        {/* Primary Tab Switcher: Agenda & Retornos | Pacientes | Mensagens */}
+        <div className="inline-flex flex-wrap rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
           {(
             [
               {
@@ -456,12 +477,21 @@ export function AdminDashboardClient({
                 label: "Agenda & Retornos",
                 icon: "calendar-check",
                 count: appointments.length,
+                highlight: false,
               },
               {
                 id: "pacientes",
                 label: "Pacientes",
                 icon: "users",
                 count: patients.length,
+                highlight: false,
+              },
+              {
+                id: "mensagens",
+                label: "Mensagens",
+                icon: "comment-medical",
+                count: unreadMessagesCount,
+                highlight: unreadMessagesCount > 0,
               },
             ] as const
           ).map((tab) => {
@@ -488,7 +518,11 @@ export function AdminDashboardClient({
                 <span>{tab.label}</span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                    active
+                    tab.highlight
+                      ? active
+                        ? "bg-white text-rose-600"
+                        : "bg-rose-500 text-white"
+                      : active
                       ? "bg-white/20 text-white"
                       : "bg-slate-100 text-slate-600"
                   }`}
@@ -500,7 +534,16 @@ export function AdminDashboardClient({
           })}
         </div>
 
-        {/* Main Grid: Appointments Control or Patients Directory + Side Panel */}
+        {/* Main Content: Messages Full-Width OR Agenda/Patients + Side Panel */}
+        {activeTab === "mensagens" ? (
+          <AdminMessagesPanel
+            patients={patients}
+            initialPatientId={chatTargetPatientId}
+            onUnreadCountChange={setUnreadMessagesCount}
+            onOpenPatientChart={(patientId) => setSelectedPatientId(patientId)}
+            onToast={showToast}
+          />
+        ) : (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left: Appointments OR Patients */}
           {activeTab === "agenda" ? (
@@ -921,6 +964,7 @@ export function AdminDashboardClient({
             </section>
           </aside>
         </div>
+        )}
       </main>
 
       {/* Modal: Ficha Completa do Paciente */}
@@ -934,6 +978,11 @@ export function AdminDashboardClient({
           setSelectedPatientId(null);
           setReturnModalTarget(apt);
           setReturnDays(30);
+        }}
+        onOpenMessages={(patientId) => {
+          setSelectedPatientId(null);
+          setChatTargetPatientId(patientId);
+          setActiveTab("mensagens");
         }}
         busyAppointmentId={busyId}
       />

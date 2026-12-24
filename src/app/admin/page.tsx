@@ -51,6 +51,7 @@ export default async function AdminPage() {
   const db = getAdminDb();
   let appointments: Appointment[] = [];
   let patients: PatientProfile[] = [];
+  let initialUnreadMessagesCount = 0;
 
   try {
     let appointmentsSnap;
@@ -67,10 +68,17 @@ export default async function AdminPage() {
       serializeAppointmentDoc(doc.id, doc.data() as Record<string, unknown>)
     );
 
-    const [patientsSnap, notesSnap] = await Promise.all([
+    const [patientsSnap, notesSnap, unreadMessagesSnap] = await Promise.all([
       db.collection("users").where("role", "==", "patient").get(),
       db.collection("admin_patient_notes").get().catch(() => null),
+      db.collection("messages").where("sender", "==", "patient").get().catch(() => null),
     ]);
+
+    if (unreadMessagesSnap) {
+      initialUnreadMessagesCount = unreadMessagesSnap.docs.filter(
+        (doc) => doc.data()?.read !== true
+      ).length;
+    }
 
     const privateNotesMap = new Map<string, unknown>();
     if (notesSnap) {
@@ -91,6 +99,7 @@ export default async function AdminPage() {
   } catch {
     appointments = [];
     patients = [];
+    initialUnreadMessagesCount = 0;
   }
 
   return (
@@ -98,6 +107,7 @@ export default async function AdminPage() {
       initialAppointments={appointments}
       initialPatients={patients}
       initialPatientsCount={patients.length}
+      initialUnreadMessagesCount={initialUnreadMessagesCount}
       adminUser={{
         uid: session.uid,
         email: session.email,

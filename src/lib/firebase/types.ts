@@ -103,9 +103,25 @@ export interface ClinicPost {
 
 export interface ClinicMessage {
   id: string;
+  patientId?: string;
   sender: "clinic" | "patient";
   senderName: string;
   timestamp: string;
   text: string;
   read?: boolean;
+  createdAtMs?: number;
+}
+
+export interface AdminMessageThread {
+  patientId: string;
+  patientName: string;
+  patientInitials: string;
+  patientPhone: string;
+  patientEmail: string;
+  unreadCount: number;
+  lastMessageText: string;
+  lastMessageTimestamp: string;
+  lastMessageSender: "clinic" | "patient";
+  lastMessageAtMs: number;
+  messages: ClinicMessage[];
 }

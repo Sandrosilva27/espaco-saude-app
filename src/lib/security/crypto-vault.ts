@@ -8,10 +8,9 @@ const ENVELOPE_PREFIX = "enc:v1:";
 const HKDF_SALT = Buffer.from("espacosaude-vault-salt-v1", "utf8");
 const HKDF_INFO = Buffer.from("espacosaude-field-enc-v1", "utf8");
 
-let cachedKey: Buffer | null = null;
-let cachedKeySource: string | null = null;
+const derivedKeyCache = new Map<string, Buffer>();
 
-function getKeyMaterial(): string {
+function getPrimaryKeyMaterial(): string {
   const dedicated = process.env.DATA_ENCRYPTION_KEY?.trim();
   if (dedicated) return dedicated;
 
@@ -21,13 +20,13 @@ function getKeyMaterial(): string {
   return "";
 }
 
-function getDerivedKey(): Buffer | null {
-  const material = getKeyMaterial();
-  if (!material) return null;
+function getFallbackKeyMaterial(): string {
+  return process.env.FIREBASE_ADMIN_PRIVATE_KEY?.trim() || "";
+}
 
-  if (cachedKey && cachedKeySource === material) {
-    return cachedKey;
-  }
+function deriveKey(material: string): Buffer {
+  const cached = derivedKeyCache.get(material);
+  if (cached) return cached;
 
   const derived = crypto.hkdfSync(
     "sha256",
@@ -36,13 +35,30 @@ function getDerivedKey(): Buffer | null {
     HKDF_INFO,
     32
   );
-  cachedKey = Buffer.from(derived);
-  cachedKeySource = material;
-  return cachedKey;
+  const key = Buffer.from(derived);
+  derivedKeyCache.set(material, key);
+  return key;
+}
+
+function getPrimaryKey(): Buffer | null {
+  const material = getPrimaryKeyMaterial();
+  if (!material) return null;
+  return deriveKey(material);
+}
+
+function getDecryptKeys(): Buffer[] {
+  const materials: string[] = [];
+  const primary = getPrimaryKeyMaterial();
+  const fallback = getFallbackKeyMaterial();
+
+  if (primary) materials.push(primary);
+  if (fallback && fallback !== primary) materials.push(fallback);
+
+  return materials.map((material) => deriveKey(material));
 }
 
 export function isVaultAvailable(): boolean {
-  return Boolean(getKeyMaterial());
+  return Boolean(getPrimaryKeyMaterial());
 }
 
 export function sealField(plaintext: string): string {
@@ -50,7 +66,7 @@ export function sealField(plaintext: string): string {
   if (plaintext.trim().length === 0) return "";
   if (plaintext.startsWith(ENVELOPE_PREFIX)) return plaintext;
 
-  const key = getDerivedKey();
+  const key = getPrimaryKey();
   if (!key) {
     throw new Error("Chave de encapsulamento indisponível.");
   }
@@ -73,31 +89,35 @@ export function unsealField(value: unknown): string {
     return value;
   }
 
-  const key = getDerivedKey();
-  if (!key) return "";
+  const keys = getDecryptKeys();
+  if (keys.length === 0) return "";
 
-  try {
-    const body = value.slice(ENVELOPE_PREFIX.length);
-    const parts = body.split(":");
-    if (parts.length !== 3) return "";
+  const body = value.slice(ENVELOPE_PREFIX.length);
+  const parts = body.split(":");
+  if (parts.length !== 3) return "";
 
-    const [ivB64, authTagB64, ciphertextB64] = parts;
-    const iv = Buffer.from(ivB64, "base64url");
-    const authTag = Buffer.from(authTagB64, "base64url");
-    const ciphertext = Buffer.from(ciphertextB64, "base64url");
+  const [ivB64, authTagB64, ciphertextB64] = parts;
+  const iv = Buffer.from(ivB64, "base64url");
+  const authTag = Buffer.from(authTagB64, "base64url");
+  const ciphertext = Buffer.from(ciphertextB64, "base64url");
 
-    if (iv.length !== 12 || authTag.length !== 16) return "";
+  if (iv.length !== 12 || authTag.length !== 16) return "";
 
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
-    decipher.setAuthTag(authTag);
-    const decrypted = Buffer.concat([
-      decipher.update(ciphertext),
-      decipher.final(),
-    ]);
-    return decrypted.toString("utf8");
-  } catch {
-    return "";
+  for (const key of keys) {
+    try {
+      const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final(),
+      ]);
+      return decrypted.toString("utf8");
+    } catch {
+      // Tenta a próxima chave (ex.: fallback durante migração para DATA_ENCRYPTION_KEY)
+    }
   }
+
+  return "";
 }
 
 export const SENSITIVE_PATIENT_FIELDS = [

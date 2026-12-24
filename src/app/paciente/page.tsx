@@ -11,8 +11,14 @@ import { cardEntrance, pressable, staggerContainer } from "@/lib/motion";
 
 export default function PatientDashboardPage() {
   const { user, profile } = useAuth();
-  const { appointments, posts, loadingData, togglePostLike, togglePostSave } =
-    usePatientData();
+  const {
+    appointments,
+    posts,
+    unreadMessagesCount,
+    loadingData,
+    togglePostLike,
+    togglePostSave,
+  } = usePatientData();
 
   const firstName =
     (profile?.fullName || user?.displayName || "Paciente").trim().split(/\s+/)[0] ||
@@ -58,6 +64,18 @@ export default function PatientDashboardPage() {
       desc: "Suas marcações e retornos",
       icon: "calendar-clock",
       accent: "bg-emerald-50 text-emerald-600",
+    },
+    {
+      href: "/paciente/mensagens",
+      title: "Falar com a Clínica",
+      desc:
+        unreadMessagesCount > 0
+          ? unreadMessagesCount === 1
+            ? "1 nova resposta da equipe"
+            : `${unreadMessagesCount} novas respostas da equipe`
+          : "Tire dúvidas sem sair do app",
+      icon: "comment-medical",
+      accent: "bg-sky-50 text-sky-600",
     },
     {
       href: "/paciente/perfil",
@@ -299,7 +317,7 @@ export default function PatientDashboardPage() {
       {/* Quick Action Cards */}
       <motion.section
         variants={cardEntrance}
-        className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
       >
         {quickActions.map((item) => (
           <motion.div key={item.href} {...pressable}>

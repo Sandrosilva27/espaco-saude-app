@@ -13,14 +13,18 @@ import {
   confirmPatientReturn,
   fetchClinicPosts,
   fetchPatientAppointments,
+  fetchPatientMessagesWithMeta,
 } from "@/lib/firebase/patient-service";
 import type { Appointment, ClinicPost } from "@/lib/firebase/types";
 
 interface PatientDataContextValue {
   appointments: Appointment[];
   posts: ClinicPost[];
+  unreadMessagesCount: number;
   loadingData: boolean;
   refreshData: () => Promise<void>;
+  refreshUnreadMessages: () => Promise<void>;
+  clearUnreadMessages: () => void;
   addLocalAppointment: (appointment: Appointment) => void;
   confirmReturn: (appointmentId: string) => Promise<void>;
   togglePostLike: (postId: string) => void;
@@ -37,33 +41,70 @@ export function PatientDataProvider({
   const { user, loading: authLoading } = useAuth();
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [posts, setPosts] = useState<ClinicPost[]>([]);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [loadingData, setLoadingData] = useState(true);
 
   const loadData = useCallback(async (uid: string | null) => {
     if (!uid) {
       setAppointments([]);
       setPosts([]);
+      setUnreadMessagesCount(0);
       setLoadingData(false);
       return;
     }
 
     setLoadingData(true);
     try {
-      const [fetchedAppointments, fetchedPosts] = await Promise.all([
+      const [fetchedAppointments, fetchedPosts, messagesMeta] = await Promise.all([
         fetchPatientAppointments(uid).catch(() => []),
         fetchClinicPosts().catch(() => []),
+        fetchPatientMessagesWithMeta(uid).catch(() => ({
+          messages: [],
+          unreadCount: 0,
+        })),
       ]);
       setAppointments(fetchedAppointments);
       setPosts(fetchedPosts);
+      setUnreadMessagesCount(messagesMeta.unreadCount);
     } finally {
       setLoadingData(false);
     }
+  }, []);
+
+  const refreshUnreadMessages = useCallback(async () => {
+    if (!user?.uid) return;
+    const meta = await fetchPatientMessagesWithMeta(user.uid).catch(() => null);
+    if (meta) {
+      setUnreadMessagesCount(meta.unreadCount);
+    }
+  }, [user?.uid]);
+
+  const clearUnreadMessages = useCallback(() => {
+    setUnreadMessagesCount(0);
   }, []);
 
   useEffect(() => {
     if (authLoading) return;
     void loadData(user?.uid ?? null);
   }, [authLoading, user?.uid, loadData]);
+
+  useEffect(() => {
+    if (authLoading || !user?.uid) return;
+
+    const poll = () => {
+      if (document.visibilityState === "visible") {
+        void refreshUnreadMessages();
+      }
+    };
+
+    const intervalId = window.setInterval(poll, 25_000);
+    document.addEventListener("visibilitychange", poll);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [authLoading, user?.uid, refreshUnreadMessages]);
 
   const refreshData = useCallback(async () => {
     await loadData(user?.uid ?? null);
@@ -119,8 +160,11 @@ export function PatientDataProvider({
     () => ({
       appointments,
       posts,
+      unreadMessagesCount,
       loadingData,
       refreshData,
+      refreshUnreadMessages,
+      clearUnreadMessages,
       addLocalAppointment,
       confirmReturn,
       togglePostLike,
@@ -129,8 +173,11 @@ export function PatientDataProvider({
     [
       appointments,
       posts,
+      unreadMessagesCount,
       loadingData,
       refreshData,
+      refreshUnreadMessages,
+      clearUnreadMessages,
       addLocalAppointment,
       confirmReturn,
       togglePostLike,

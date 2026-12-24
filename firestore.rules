@@ -89,24 +89,10 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Mensagens entre paciente e clínica
+    // Mensagens entre paciente e clínica — acesso exclusivo via API autenticada do servidor
+    // (garante criptografia AES-256-GCM, controle de sessão, CSRF, rate limit e auditoria)
     match /messages/{messageId} {
-      allow read: if isAdmin()
-        || (isSignedIn() && resource.data.patientId == request.auth.uid);
-
-      // Paciente só pode criar mensagens como 'patient', não lidas e dentro do limite
-      allow create: if isAdmin()
-        || (
-          isSignedIn()
-          && request.resource.data.patientId == request.auth.uid
-          && request.resource.data.sender == 'patient'
-          && request.resource.data.read == false
-          && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 1000
-        );
-
-      allow update, delete: if isAdmin();
+      allow read, write: if false;
     }
 
     // Bloqueio padrão para qualquer outra coleção
