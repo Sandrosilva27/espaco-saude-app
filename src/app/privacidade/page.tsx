@@ -103,13 +103,53 @@ export default function PrivacidadePage() {
             </div>
           </section>
 
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-900">
-            <strong>Aviso importante:</strong> Este modelo de política serve como estrutura inicial
-            educativa baseada na Lei nº 13.709/2018 (LGPD) e Lei nº 12.965/2014 (Marco Civil da
-            Internet). Antes de publicar em produção com dados reais de pacientes, recomenda-se a
-            revisão por um advogado especialista em Direito Digital e Saúde, além da inclusão do
-            CNPJ e do e-mail oficial do Encarregado (DPO) da clínica.
-          </div>
+          <section className="space-y-3 border-t border-slate-100 pt-6">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+              <FlaticonIcon name="building" className="text-lg text-blue-600" />
+              4. Controlador de Dados e Canal de Atendimento (LGPD)
+            </h2>
+            <p className="text-sm leading-relaxed text-slate-600">
+              Para exercer qualquer um dos seus direitos previstos na Lei nº 13.709/2018 (LGPD) ou
+              esclarecer dúvidas sobre o tratamento dos seus dados, entre em contato diretamente com
+              a clínica pelos canais oficiais abaixo:
+            </p>
+            <div className="grid gap-3 pt-1 sm:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4 text-xs text-slate-700">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Controladora
+                </p>
+                <p className="mt-1 text-sm font-bold text-slate-900">Clínica Espaço Saúde</p>
+                <p className="mt-0.5 text-slate-600">CNPJ: 44.833.202/0001-09</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4 text-xs text-slate-700">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Atendimento & LGPD
+                </p>
+                <p className="mt-1">
+                  WhatsApp:{" "}
+                  <a
+                    href="https://wa.me/5598984874087"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#0099cc] hover:underline"
+                  >
+                    (98) 98487-4087
+                  </a>
+                </p>
+                <p className="mt-0.5">
+                  Instagram:{" "}
+                  <a
+                    href="https://www.instagram.com/espacosaudetutoia/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#0099cc] hover:underline"
+                  >
+                    @espacosaudetutoia
+                  </a>
+                </p>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </main>

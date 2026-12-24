@@ -341,7 +341,7 @@ export default function LandingPage() {
 
           <div className="flex flex-wrap items-center justify-center gap-3">
             <ShimmerButton
-              href="https://wa.me/5500000000000"
+              href="https://wa.me/5598984874087"
               target="_blank"
               rel="noopener noreferrer"
               ariaLabel="Falar no WhatsApp da Clínica Espaço Saúde"
@@ -363,7 +363,7 @@ export default function LandingPage() {
             </ShimmerButton>
 
             <ShimmerButton
-              href="https://instagram.com/"
+              href="https://www.instagram.com/espacosaudetutoia/"
               target="_blank"
               rel="noopener noreferrer"
               ariaLabel="Acessar Instagram da Clínica Espaço Saúde"
@@ -392,7 +392,7 @@ export default function LandingPage() {
           </div>
 
           <div className="flex flex-col items-center gap-1.5 text-center lg:items-end lg:text-right">
-            <p>© 2026 Clínica Espaço Saúde — Cuidando de você e da sua família.</p>
+            <p>© 2026 Clínica Espaço Saúde • CNPJ 44.833.202/0001-09 — Cuidando de você e da sua família.</p>
             <Link href="/privacidade" className="font-semibold text-[#0099cc] hover:underline">
               Política de Privacidade (LGPD)
             </Link>
