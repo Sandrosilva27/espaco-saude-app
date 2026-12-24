@@ -2,18 +2,20 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { FlaticonIcon } from "@/components/FlaticonIcon";
-import { PREVIEW_APPOINTMENTS } from "@/lib/preview-data";
+import { usePatientData } from "@/components/PatientDataProvider";
 import type { AppointmentStatus } from "@/lib/firebase/types";
 import {
   TRANSITION_SPRING_PILL,
   cardEntrance,
+  errorShake,
   staggerContainer,
 } from "@/lib/motion";
 
 const FILTERS: { id: "todos" | AppointmentStatus; label: string }[] = [
   { id: "todos", label: "Todos" },
+  { id: "aguardando", label: "Aguardando" },
   { id: "confirmada", label: "Confirmadas" },
   { id: "retorno_pendente", label: "Retornos" },
   { id: "realizada", label: "Realizadas" },
@@ -51,20 +53,30 @@ const STATUS_META: Record<
 };
 
 export default function CronogramaPage() {
+  const { appointments, loadingData, confirmReturn } = usePatientData();
   const [filter, setFilter] = useState<"todos" | AppointmentStatus>("todos");
-  const [appointments, setAppointments] = useState(PREVIEW_APPOINTMENTS);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [shakeKey, setShakeKey] = useState(0);
 
   const visibleList =
     filter === "todos"
       ? appointments
       : appointments.filter((a) => a.status === filter);
 
-  const confirmReturn = (id: string) => {
-    setAppointments((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, status: "confirmada", reminderScheduled: true } : item
-      )
-    );
+  const handleConfirmReturn = async (id: string) => {
+    setErrorMsg(null);
+    setBusyId(id);
+    try {
+      await confirmReturn(id);
+    } catch {
+      setErrorMsg(
+        "Não foi possível confirmar o retorno agora. Tente novamente em instantes."
+      );
+      setShakeKey((k) => k + 1);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -79,7 +91,8 @@ export default function CronogramaPage() {
             Suas marcações e retornos
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Linha do tempo visual com todas as consultas realizadas, confirmadas e retornos futuros.
+            Linha do tempo visual com todas as consultas realizadas, confirmadas
+            e retornos futuros.
           </p>
         </div>
 
@@ -120,98 +133,168 @@ export default function CronogramaPage() {
         })}
       </div>
 
-      {/* Visual Timeline */}
-      <motion.div
-        variants={staggerContainer}
-        initial="hidden"
-        animate="visible"
-        className="relative space-y-5 pl-6 before:absolute before:bottom-4 before:left-[11px] before:top-4 before:w-0.5 before:bg-gradient-to-b before:from-blue-400 before:via-sky-200 before:to-emerald-200"
-      >
-        {visibleList.map((apt) => {
-          const meta = STATUS_META[apt.status];
-          return (
-            <motion.article
-              key={apt.id}
-              variants={cardEntrance}
-              className="relative rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm transition hover:shadow-md"
+      <AnimatePresence>
+        {errorMsg && (
+          <motion.div
+            key={`err-${shakeKey}`}
+            animate={errorShake}
+            exit={{ opacity: 0 }}
+            className="flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700"
+          >
+            <FlaticonIcon name="exclamation" className="text-sm" />
+            <span>{errorMsg}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* States */}
+      {loadingData ? (
+        <div className="space-y-4">
+          {[0, 1].map((idx) => (
+            <div
+              key={idx}
+              className="h-32 animate-pulse rounded-[26px] border border-slate-200/80 bg-white p-5"
             >
-              {/* Timeline dot */}
-              <span className="absolute -left-[25px] top-6 flex h-5 w-5 items-center justify-center rounded-full bg-white ring-4 ring-[#f5f8ff]">
-                <span className={`h-2.5 w-2.5 rounded-full ${meta.dot}`} />
-              </span>
-
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ${meta.badge}`}
-                    >
-                      {meta.label}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                      <FlaticonIcon name="calendar-check" className="text-xs text-blue-500" />
-                      {apt.dateLabel} às {apt.time}
-                    </span>
-                  </div>
-
-                  <h2 className="mt-2 text-base font-extrabold text-slate-900">
-                    {apt.procedure}
-                  </h2>
-                  <p className="mt-0.5 text-xs font-medium text-slate-600">
-                    {apt.professional.name} • {apt.professional.specialty}
-                  </p>
-                </div>
-
-                {apt.status === "retorno_pendente" && (
-                  <motion.button
-                    whileTap={{ scale: 0.96 }}
-                    type="button"
-                    onClick={() => confirmReturn(apt.id)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600"
-                  >
-                    <FlaticonIcon name="check-circle" className="text-sm" />
-                    Confirmar Retorno
-                  </motion.button>
-                )}
-              </div>
-
-              {apt.notes && (
-                <p className="mt-3 rounded-2xl bg-[#f5f8ff] p-3 text-xs leading-relaxed text-slate-600">
-                  {apt.notes}
-                </p>
-              )}
-
-              <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-[11px] text-slate-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <FlaticonIcon name="marker" className="text-xs text-slate-400" />
-                  {apt.room}
+              <div className="h-4 w-40 rounded-full bg-slate-100" />
+              <div className="mt-3 h-5 w-64 rounded bg-slate-100" />
+              <div className="mt-2 h-3 w-48 rounded bg-slate-100" />
+            </div>
+          ))}
+        </div>
+      ) : appointments.length === 0 ? (
+        <motion.div
+          variants={cardEntrance}
+          initial="hidden"
+          animate="visible"
+          className="rounded-[28px] border border-dashed border-slate-200 bg-white px-6 py-12 text-center shadow-xs"
+        >
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+            <FlaticonIcon name="calendar-clock" className="text-2xl" />
+          </div>
+          <h2 className="mt-4 text-base font-extrabold text-slate-900">
+            Seu cronograma está vazio
+          </h2>
+          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
+            Assim que você agendar uma consulta ou a clínica programar um
+            retorno, toda a sua linha do tempo aparecerá aqui.
+          </p>
+          <Link
+            href="/paciente/agendar"
+            className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-[#3b71f7] px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition hover:bg-blue-700"
+          >
+            <FlaticonIcon name="calendar-plus" className="text-sm" />
+            <span>Agendar consulta</span>
+          </Link>
+        </motion.div>
+      ) : visibleList.length === 0 ? (
+        <div className="rounded-[26px] border border-slate-200/80 bg-white px-6 py-10 text-center text-xs text-slate-500 shadow-xs">
+          Nenhuma marcação encontrada para o filtro selecionado.
+        </div>
+      ) : (
+        <motion.div
+          variants={staggerContainer}
+          initial="hidden"
+          animate="visible"
+          className="relative space-y-5 pl-6 before:absolute before:bottom-4 before:left-[11px] before:top-4 before:w-0.5 before:bg-gradient-to-b before:from-blue-400 before:via-sky-200 before:to-emerald-200"
+        >
+          {visibleList.map((apt) => {
+            const meta = STATUS_META[apt.status] ?? STATUS_META.aguardando;
+            const isBusy = busyId === apt.id;
+            return (
+              <motion.article
+                key={apt.id}
+                variants={cardEntrance}
+                className="relative rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm transition hover:shadow-md"
+              >
+                {/* Timeline dot */}
+                <span className="absolute -left-[25px] top-6 flex h-5 w-5 items-center justify-center rounded-full bg-white ring-4 ring-[#f5f8ff]">
+                  <span className={`h-2.5 w-2.5 rounded-full ${meta.dot}`} />
                 </span>
 
-                {apt.returnDueDate && (
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700">
-                    <FlaticonIcon name="rotate-right" className="text-xs" />
-                    Próximo retorno previsto: {apt.returnDueDate.split("-").reverse().join("/")}
-                  </span>
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ${meta.badge}`}
+                      >
+                        {meta.label}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                        <FlaticonIcon
+                          name="calendar-check"
+                          className="text-xs text-blue-500"
+                        />
+                        {apt.dateLabel} às {apt.time}
+                      </span>
+                    </div>
+
+                    <h2 className="mt-2 text-base font-extrabold text-slate-900">
+                      {apt.procedure}
+                    </h2>
+                    <p className="mt-0.5 text-xs font-medium text-slate-600">
+                      {apt.professional?.name || "Equipe Clínica Espaço Saúde"}
+                      {apt.professional?.specialty
+                        ? ` • ${apt.professional.specialty}`
+                        : ""}
+                    </p>
+                  </div>
+
+                  {apt.status === "retorno_pendente" && (
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleConfirmReturn(apt.id)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 disabled:opacity-60"
+                    >
+                      <FlaticonIcon name="check-circle" className="text-sm" />
+                      <span>{isBusy ? "Confirmando..." : "Confirmar Retorno"}</span>
+                    </motion.button>
+                  )}
+                </div>
+
+                {apt.notes && (
+                  <p className="mt-3 rounded-2xl bg-[#f5f8ff] p-3 text-xs leading-relaxed text-slate-600">
+                    {apt.notes}
+                  </p>
                 )}
 
-                {apt.reminderScheduled && (
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-                    <FlaticonIcon name="bell-ring" className="text-xs" />
-                    Lembrete automático ativo (você + clínica)
+                <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                  <span className="inline-flex items-center gap-1.5">
+                    <FlaticonIcon
+                      name="marker"
+                      className="text-xs text-slate-400"
+                    />
+                    {apt.room}
                   </span>
-                )}
 
-                {!apt.reminderScheduled && apt.status === "realizada" && (
-                  <span className="inline-flex items-center gap-1.5 text-slate-400">
-                    <FlaticonIcon name="clock" className="text-xs" />
-                    Atendimento concluído
-                  </span>
-                )}
-              </div>
-            </motion.article>
-          );
-        })}
-      </motion.div>
+                  {apt.returnDueDate && (
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700">
+                      <FlaticonIcon name="rotate-right" className="text-xs" />
+                      Próximo retorno previsto:{" "}
+                      {apt.returnDueDate.split("-").reverse().join("/")}
+                    </span>
+                  )}
+
+                  {apt.reminderScheduled && (
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                      <FlaticonIcon name="bell-ring" className="text-xs" />
+                      Lembrete automático ativo (você + clínica)
+                    </span>
+                  )}
+
+                  {!apt.reminderScheduled && apt.status === "realizada" && (
+                    <span className="inline-flex items-center gap-1.5 text-slate-400">
+                      <FlaticonIcon name="clock" className="text-xs" />
+                      Atendimento concluído
+                    </span>
+                  )}
+                </div>
+              </motion.article>
+            );
+          })}
+        </motion.div>
+      )}
     </div>
   );
 }

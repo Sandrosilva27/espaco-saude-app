@@ -224,7 +224,7 @@ export default function LandingPage() {
       <section id="como-funciona" className="mx-auto max-w-7xl px-6 py-20">
         <div className="mx-auto max-w-3xl text-center">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-3.5 py-1 text-xs font-bold text-blue-700">
-            <FlaticonIcon name="sparkles" className="text-sm" />
+            <FlaticonIcon name="hand-holding-heart" className="text-sm" />
             Mais praticidade para você
           </span>
           <h2 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">

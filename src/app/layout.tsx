@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import "@flaticon/flaticon-uicons/css/solid/rounded.css";
-import "@flaticon/flaticon-uicons/css/regular/rounded.css";
 import "./globals.css";
 import { LgpdCookieBanner } from "@/components/LgpdCookieBanner";
 import { AuthProvider } from "@/components/AuthProvider";

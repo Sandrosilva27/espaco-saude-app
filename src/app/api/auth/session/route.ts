@@ -6,13 +6,21 @@ import {
   getServerSession,
   resolveServerRole,
 } from "@/lib/auth/server-session";
+import {
+  SECURITY_API_HEADERS,
+  assertSameOrigin,
+  checkRateLimit,
+  getClientIp,
+  readSafeJsonBody,
+} from "@/lib/security/request-guard";
+import {
+  isTurnstileConfigured,
+  verifyTurnstileToken,
+  type TurnstileAction,
+} from "@/lib/security/turnstile";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, private",
-};
 
 export async function GET() {
   const adminSdkConfigured = isFirebaseAdminConfigured();
@@ -31,43 +39,92 @@ export async function GET() {
           }
         : null,
     },
-    { status: 200, headers: NO_STORE_HEADERS }
+    { status: 200, headers: SECURITY_API_HEADERS }
   );
 }
 
 export async function POST(request: NextRequest) {
-  if (!isFirebaseAdminConfigured()) {
+  if (!assertSameOrigin(request)) {
     return NextResponse.json(
-      {
-        error:
-          "Firebase Admin não configurado no servidor. Adicione FIREBASE_ADMIN_CLIENT_EMAIL e FIREBASE_ADMIN_PRIVATE_KEY no .env.local e na Vercel.",
-      },
-      { status: 503, headers: NO_STORE_HEADERS }
+      { error: "Solicitação não autorizada." },
+      { status: 403, headers: SECURITY_API_HEADERS }
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const clientIp = getClientIp(request);
+  const rate = checkRateLimit(`auth:session:${clientIp}`, 20, 60_000);
+  if (!rate.allowed) {
     return NextResponse.json(
-      { error: "Corpo da requisição inválido." },
-      { status: 400, headers: NO_STORE_HEADERS }
+      { error: "Muitas tentativas seguidas. Aguarde alguns instantes." },
+      {
+        status: 429,
+        headers: {
+          ...SECURITY_API_HEADERS,
+          "Retry-After": String(rate.retryAfterSec),
+        },
+      }
     );
+  }
+
+  if (!isFirebaseAdminConfigured()) {
+    console.error("[api/auth/session] Firebase Admin credentials missing");
+    return NextResponse.json(
+      {
+        error: "Serviço temporariamente indisponível. Tente novamente em instantes.",
+      },
+      { status: 503, headers: SECURITY_API_HEADERS }
+    );
+  }
+
+  const bodyResult = await readSafeJsonBody<{
+    idToken?: unknown;
+    turnstileToken?: unknown;
+    turnstileAction?: unknown;
+  }>(request, 8192);
+  if (!bodyResult.ok) {
+    return NextResponse.json(
+      { error: bodyResult.error },
+      { status: bodyResult.status, headers: SECURITY_API_HEADERS }
+    );
+  }
+
+  if (isTurnstileConfigured()) {
+    const rawAction = bodyResult.data?.turnstileAction;
+    if (rawAction !== "login" && rawAction !== "signup") {
+      return NextResponse.json(
+        { error: "Não foi possível validar a verificação de segurança. Tente novamente." },
+        { status: 403, headers: SECURITY_API_HEADERS }
+      );
+    }
+
+    const expectedAction: TurnstileAction = rawAction;
+    const verification = await verifyTurnstileToken({
+      token: bodyResult.data?.turnstileToken,
+      expectedAction,
+      remoteIp: clientIp,
+    });
+
+    if (!verification.ok) {
+      return NextResponse.json(
+        {
+          error:
+            verification.error ||
+            "Não foi possível validar a verificação de segurança. Tente novamente.",
+        },
+        { status: 403, headers: SECURITY_API_HEADERS }
+      );
+    }
   }
 
   const idToken =
-    typeof body === "object" &&
-    body !== null &&
-    "idToken" in body &&
-    typeof (body as { idToken?: unknown }).idToken === "string"
-      ? (body as { idToken: string }).idToken.trim()
+    typeof bodyResult.data?.idToken === "string"
+      ? bodyResult.data.idToken.trim()
       : "";
 
   if (!idToken) {
     return NextResponse.json(
       { error: "Token de autenticação ausente." },
-      { status: 400, headers: NO_STORE_HEADERS }
+      { status: 400, headers: SECURITY_API_HEADERS }
     );
   }
 
@@ -78,8 +135,8 @@ export async function POST(request: NextRequest) {
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (nowSeconds - decoded.auth_time > 300) {
       return NextResponse.json(
-        { error: "Sessão expirada para troca de cookie. Faça login novamente." },
-        { status: 401, headers: NO_STORE_HEADERS }
+        { error: "Sessão expirada. Faça login novamente." },
+        { status: 401, headers: SECURITY_API_HEADERS }
       );
     }
 
@@ -101,7 +158,7 @@ export async function POST(request: NextRequest) {
         displayName,
         redirectTo: role === "admin" ? "/admin" : "/paciente",
       },
-      { status: 200, headers: NO_STORE_HEADERS }
+      { status: 200, headers: SECURITY_API_HEADERS }
     );
 
     response.cookies.set(SESSION_COOKIE_NAME, sessionCookie, {
@@ -130,21 +187,27 @@ export async function POST(request: NextRequest) {
     if (isCredentialConfigError) {
       return NextResponse.json(
         {
-          error:
-            "Credencial do servidor Firebase Admin inválida. Verifique FIREBASE_ADMIN_PRIVATE_KEY na Vercel.",
+          error: "Serviço temporariamente indisponível. Tente novamente em instantes.",
         },
-        { status: 500, headers: NO_STORE_HEADERS }
+        { status: 500, headers: SECURITY_API_HEADERS }
       );
     }
 
     return NextResponse.json(
-      { error: "Falha ao validar sua autenticação no servidor." },
-      { status: 401, headers: NO_STORE_HEADERS }
+      { error: "Não foi possível validar seu acesso. Tente novamente." },
+      { status: 401, headers: SECURITY_API_HEADERS }
     );
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  if (!assertSameOrigin(request)) {
+    return NextResponse.json(
+      { error: "Solicitação não autorizada." },
+      { status: 403, headers: SECURITY_API_HEADERS }
+    );
+  }
+
   const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
 
   if (sessionCookie && isFirebaseAdminConfigured()) {
@@ -159,7 +222,7 @@ export async function DELETE(request: NextRequest) {
 
   const response = NextResponse.json(
     { authenticated: false },
-    { status: 200, headers: NO_STORE_HEADERS }
+    { status: 200, headers: SECURITY_API_HEADERS }
   );
 
   response.cookies.set(SESSION_COOKIE_NAME, "", {

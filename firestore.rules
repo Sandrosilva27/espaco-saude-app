@@ -25,15 +25,31 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
 
-      // Cadastro público sempre cria exclusivamente com role == 'patient'
+      // Cadastro público cria exclusivamente com role == 'patient' e sem notas internas
       allow create: if isOwner(userId)
-        && request.resource.data.role == 'patient';
+        && request.resource.data.role == 'patient'
+        && !('notes' in request.resource.data)
+        && !('notesUpdatedBy' in request.resource.data);
 
-      // Paciente pode atualizar seus próprios dados, mas nunca promover a si mesmo para admin
+      // Paciente nunca pode alterar role, id, notes, notesUpdatedBy ou createdAt
       allow update: if isAdmin()
-        || (isOwner(userId) && request.resource.data.role == resource.data.role);
+        || (
+          isOwner(userId)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role',
+            'id',
+            'notes',
+            'notesUpdatedBy',
+            'createdAt'
+          ])
+        );
 
       allow delete: if isAdmin();
+    }
+
+    // Anotações clínicas internas — acesso exclusivo do administrador
+    match /admin_patient_notes/{patientId} {
+      allow read, write: if isAdmin();
     }
 
     // Agendamentos e retornos
@@ -41,14 +57,27 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (isSignedIn() && resource.data.patientId == request.auth.uid);
 
+      // Paciente só pode criar agendamentos próprios com status inicial 'aguardando'
       allow create: if isAdmin()
-        || (isSignedIn() && request.resource.data.patientId == request.auth.uid);
+        || (
+          isSignedIn()
+          && request.resource.data.patientId == request.auth.uid
+          && request.resource.data.status == 'aguardando'
+        );
 
+      // Paciente só pode confirmar um retorno que esteja com status 'retorno_pendente'
       allow update: if isAdmin()
         || (
           isSignedIn()
           && resource.data.patientId == request.auth.uid
           && request.resource.data.patientId == request.auth.uid
+          && resource.data.status == 'retorno_pendente'
+          && request.resource.data.status == 'confirmada'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'reminderScheduled',
+            'updatedAt'
+          ])
         );
 
       allow delete: if isAdmin();
@@ -64,8 +93,19 @@ service cloud.firestore {
     match /messages/{messageId} {
       allow read: if isAdmin()
         || (isSignedIn() && resource.data.patientId == request.auth.uid);
+
+      // Paciente só pode criar mensagens como 'patient', não lidas e dentro do limite
       allow create: if isAdmin()
-        || (isSignedIn() && request.resource.data.patientId == request.auth.uid);
+        || (
+          isSignedIn()
+          && request.resource.data.patientId == request.auth.uid
+          && request.resource.data.sender == 'patient'
+          && request.resource.data.read == false
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+        );
+
       allow update, delete: if isAdmin();
     }
 

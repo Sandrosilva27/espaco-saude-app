@@ -52,3 +52,9 @@ export function formatPhoneBR(value: string): string {
 export function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
+
+export function maskCPF(cpfInput: string): string {
+  const digits = onlyDigits(cpfInput);
+  if (digits.length !== 11) return cpfInput ? "•••.•••.•••-••" : "";
+  return `•••.${digits.slice(3, 6)}.${digits.slice(6, 9)}-••`;
+}

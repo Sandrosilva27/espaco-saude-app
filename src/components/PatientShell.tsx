@@ -10,10 +10,10 @@ import {
   useScroll,
 } from "framer-motion";
 import { useAuth } from "@/components/AuthProvider";
+import { usePatientData } from "@/components/PatientDataProvider";
 import { BrandLogo } from "@/components/BrandLogo";
 import { FlaticonIcon, type FlaticonIconName } from "@/components/FlaticonIcon";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
-import { PREVIEW_APPOINTMENTS, PREVIEW_PATIENT } from "@/lib/preview-data";
 import { EASE_EMPHASIZED, EASE_EXIT, TRANSITION_SPRING_PILL } from "@/lib/motion";
 
 const PATIENT_NAV: {
@@ -33,6 +33,7 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, profile, loading, isAdmin, logout } = useAuth();
+  const { appointments } = usePatientData();
   const configured = isFirebaseConfigured();
   const [notifOpen, setNotifOpen] = useState(false);
   const [dockVisible, setDockVisible] = useState(true);
@@ -81,7 +82,7 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
   }
 
   const displayName =
-    profile?.fullName || user?.displayName || PREVIEW_PATIENT.fullName;
+    profile?.fullName || user?.displayName || "Paciente";
   const firstName = displayName.split(" ")[0];
   const shortName = displayName.split(" ").slice(0, 2).join(" ");
   const initials =
@@ -92,11 +93,15 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
       .slice(0, 2)
       .map((part) => part[0]?.toUpperCase() ?? "")
       .join("") ||
-    PREVIEW_PATIENT.avatarInitials;
+    "ES";
 
-  const upcomingCount = PREVIEW_APPOINTMENTS.filter(
-    (a) => a.status === "confirmada" || a.status === "retorno_pendente"
-  ).length;
+  const upcomingAppointments = appointments.filter(
+    (a) =>
+      a.status === "confirmada" ||
+      a.status === "aguardando" ||
+      a.status === "retorno_pendente"
+  );
+  const upcomingCount = upcomingAppointments.length;
 
   return (
     <div className="min-h-screen bg-[#f5f8ff] pb-24 lg:pb-10">
@@ -115,11 +120,7 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
               <div className="min-w-0">
                 <p className="truncate text-sm font-bold text-slate-900">{shortName}</p>
                 <p className="truncate text-[11px] text-slate-500">
-                  {isAdmin
-                    ? "Administrador • Visão Paciente"
-                    : configured
-                    ? "Conta conectada"
-                    : "Paciente • Modo Prévia"}
+                  {isAdmin ? "Administrador • Visão Paciente" : "Paciente"}
                 </p>
               </div>
             </div>
@@ -182,16 +183,6 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
                   <span>Sair da conta</span>
                 </button>
               )}
-            </div>
-
-            <div className="mt-4 rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs">
-              <p className="flex items-center gap-1.5 font-bold text-blue-800">
-                <FlaticonIcon name="sparkles" className="text-sm text-blue-600" />
-                Push Web (Fase Final)
-              </p>
-              <p className="mt-1 leading-relaxed text-blue-700/80">
-                Lembretes automáticos no navegador serão ativados após conectar o Firebase.
-              </p>
             </div>
           </div>
         </aside>
@@ -380,32 +371,49 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
               </div>
 
               <div className="mt-4 space-y-3">
-                {PREVIEW_APPOINTMENTS.filter(
-                  (a) => a.status === "confirmada" || a.status === "retorno_pendente"
-                ).map((apt) => (
-                  <div
-                    key={apt.id}
-                    className="rounded-2xl border border-blue-100 bg-blue-50/60 p-3.5 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-blue-700">{apt.procedure}</span>
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-blue-600">
-                        {apt.time}
-                      </span>
+                {upcomingAppointments.length > 0 ? (
+                  upcomingAppointments.map((apt) => (
+                    <div
+                      key={apt.id}
+                      className="rounded-2xl border border-blue-100 bg-blue-50/60 p-3.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-blue-700">{apt.procedure}</span>
+                        <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-blue-600">
+                          {apt.time}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-600">{apt.dateLabel}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {apt.professional?.name || "Equipe Clínica Espaço Saúde"}
+                      </p>
+                      <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                        <FlaticonIcon name="clock" className="text-xs" />
+                        <span>Lembrete programado (paciente + clínica)</span>
+                      </div>
                     </div>
-                    <p className="mt-1 text-slate-600">{apt.dateLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">{apt.professional.name}</p>
-                    <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
-                      <FlaticonIcon name="clock" className="text-xs" />
-                      <span>Lembrete programado (paciente + clínica)</span>
+                  ))
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/80 p-5 text-center">
+                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                      <FlaticonIcon name="bell" className="text-lg" />
                     </div>
+                    <p className="mt-3 text-xs font-bold text-slate-800">
+                      Nenhum lembrete ou retorno ativo no momento
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                      Quando você agendar uma consulta ou tiver um retorno programado, os avisos aparecerão aqui.
+                    </p>
+                    <Link
+                      href="/paciente/agendar"
+                      onClick={() => setNotifOpen(false)}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#3b71f7] px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700"
+                    >
+                      <FlaticonIcon name="calendar-plus" className="text-xs" />
+                      <span>Agendar consulta</span>
+                    </Link>
                   </div>
-                ))}
-              </div>
-
-              <div className="mt-5 rounded-2xl bg-slate-50 p-3.5 text-[11px] leading-relaxed text-slate-600">
-                <strong>Notificações Push Web:</strong> serão habilitadas na fase final via
-                Firebase Cloud Messaging (FCM), enviando avisos diretos no celular e computador.
+                )}
               </div>
             </motion.aside>
           </>

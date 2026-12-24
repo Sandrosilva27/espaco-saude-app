@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { FlaticonIcon } from "@/components/FlaticonIcon";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { useAuth } from "@/components/AuthProvider";
 import {
   EASE_EMPHASIZED,
@@ -50,11 +51,16 @@ export function AuthSplitCard({
 
   const [tab, setTab] = useState<AuthTab>(isAdminGate ? "login" : initialTab);
   const [showPassword, setShowPassword] = useState(false);
+  const turnstileSiteKey =
+    process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || "";
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   useEffect(() => {
     setTab(isAdminGate ? "login" : initialTab);
     setErrorMsg(null);
     setStatusMessage(null);
+    setTurnstileToken("");
   }, [initialTab, isAdminGate]);
 
   // Login form state (zero hardcoded credentials)
@@ -82,18 +88,25 @@ export function AuthSplitCard({
     setShakeKey((k) => k + 1);
   };
 
-  const establishServerSession = async (idToken: string): Promise<SessionApiResponse> => {
+  const establishServerSession = async (
+    idToken: string,
+    turnstileAction: "login" | "signup"
+  ): Promise<SessionApiResponse> => {
     const res = await fetch("/api/auth/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken }),
+      body: JSON.stringify({
+        idToken,
+        turnstileToken,
+        turnstileAction,
+      }),
     });
 
     const payload = (await res.json().catch(() => ({}))) as SessionApiResponse;
     if (!res.ok) {
       throw new Error(
         payload.error ||
-          `Não foi possível confirmar sua sessão no servidor (HTTP ${res.status}).`
+          "Não foi possível concluir o acesso. Tente novamente em instantes."
       );
     }
     return payload;
@@ -114,7 +127,12 @@ export function AuthSplitCard({
     }
 
     if (!isFirebaseConfigured()) {
-      triggerError("Firebase Auth não está configurado neste ambiente.");
+      triggerError("Serviço de acesso temporariamente indisponível. Tente novamente em instantes.");
+      return;
+    }
+
+    if (turnstileSiteKey && !turnstileToken) {
+      triggerError("Conclua a verificação de segurança antes de continuar.");
       return;
     }
 
@@ -125,13 +143,13 @@ export function AuthSplitCard({
 
       let sessionData: SessionApiResponse;
       try {
-        sessionData = await establishServerSession(idToken);
+        sessionData = await establishServerSession(idToken, "login");
       } catch (serverError) {
         await signOutUser();
         triggerError(
           serverError instanceof Error
             ? serverError.message
-            : "Falha ao validar sessão no servidor."
+            : "Não foi possível concluir o acesso. Tente novamente."
         );
         return;
       }
@@ -161,6 +179,10 @@ export function AuthSplitCard({
       triggerError(mapFirebaseAuthError(error));
     } finally {
       setSubmitting(false);
+      if (turnstileSiteKey) {
+        setTurnstileResetKey((k) => k + 1);
+        setTurnstileToken("");
+      }
     }
   };
 
@@ -174,7 +196,7 @@ export function AuthSplitCard({
     }
 
     if (!isFirebaseConfigured()) {
-      triggerError("Firebase Auth não está configurado neste ambiente.");
+      triggerError("Serviço de acesso temporariamente indisponível. Tente novamente em instantes.");
       return;
     }
 
@@ -226,7 +248,12 @@ export function AuthSplitCard({
     }
 
     if (!isFirebaseConfigured()) {
-      triggerError("Firebase Auth não está configurado neste ambiente.");
+      triggerError("Serviço de acesso temporariamente indisponível. Tente novamente em instantes.");
+      return;
+    }
+
+    if (turnstileSiteKey && !turnstileToken) {
+      triggerError("Conclua a verificação de segurança antes de continuar.");
       return;
     }
 
@@ -243,16 +270,35 @@ export function AuthSplitCard({
 
       const idToken = await user.getIdToken(true);
       try {
-        await establishServerSession(idToken);
+        await establishServerSession(idToken, "signup");
       } catch (serverError) {
         await signOutUser();
         triggerError(
           serverError instanceof Error
             ? serverError.message
-            : "Conta criada, mas o servidor não pôde confirmar a sessão."
+            : "Sua conta foi criada. Faça login para continuar."
         );
         return;
       }
+
+      await fetch("/api/patient/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: fullName.trim(),
+          cpf,
+          email: email.trim(),
+          phone,
+          birthDate,
+          lgpdConsent: {
+            acceptedTerms: true,
+            acceptedHealthDataProcessing: true,
+            acceptedPushNotifications: false,
+            consentedAt: new Date().toISOString(),
+            policyVersion: "2026.1",
+          },
+        }),
+      }).catch(() => null);
 
       await refreshSession();
       onClose?.();
@@ -262,6 +308,10 @@ export function AuthSplitCard({
       triggerError(mapFirebaseAuthError(error));
     } finally {
       setSubmitting(false);
+      if (turnstileSiteKey) {
+        setTurnstileResetKey((k) => k + 1);
+        setTurnstileToken("");
+      }
     }
   };
 
@@ -327,6 +377,7 @@ export function AuthSplitCard({
                   setTab(item.id);
                   setErrorMsg(null);
                   setStatusMessage(null);
+                  setTurnstileToken("");
                 }}
                 className={`relative z-10 rounded-xl py-2.5 text-sm font-bold transition-colors ${
                   active ? "text-slate-900" : "text-slate-500 hover:text-slate-700"
@@ -446,13 +497,22 @@ export function AuthSplitCard({
               </div>
             </div>
 
+            {turnstileSiteKey && (
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                action="login"
+                resetKey={turnstileResetKey}
+                onToken={setTurnstileToken}
+              />
+            )}
+
             <motion.button
               whileTap={{ scale: 0.98 }}
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (Boolean(turnstileSiteKey) && !turnstileToken)}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-70"
             >
-              <span>{submitting ? "Verificando no servidor..." : "Entrar"}</span>
+              <span>{submitting ? "Entrando..." : "Entrar"}</span>
               {!submitting && <FlaticonIcon name="arrow-small-right" className="text-lg" />}
             </motion.button>
           </motion.form>
@@ -482,7 +542,7 @@ export function AuthSplitCard({
                   type="text"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Ex: Maria Eduarda Oliveira"
+                  placeholder="Seu nome completo"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10"
                 />
               </div>
@@ -610,10 +670,19 @@ export function AuthSplitCard({
               </span>
             </label>
 
+            {turnstileSiteKey && (
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                action="signup"
+                resetKey={turnstileResetKey}
+                onToken={setTurnstileToken}
+              />
+            )}
+
             <motion.button
               whileTap={{ scale: 0.98 }}
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (Boolean(turnstileSiteKey) && !turnstileToken)}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-70"
             >
               <FlaticonIcon name="shield-check" className="text-base" />

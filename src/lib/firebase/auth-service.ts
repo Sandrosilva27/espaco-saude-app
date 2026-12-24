@@ -6,7 +6,7 @@ import {
   updateProfile,
   type User,
 } from "firebase/auth";
-import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { getFirebaseAuth, getFirebaseDb } from "./client";
 import type { PatientProfile, UserRole } from "./types";
 
@@ -56,9 +56,9 @@ export function mapFirebaseAuthError(error: unknown): string {
     case "auth/user-disabled":
       return "Esta conta está temporariamente desativada. Entre em contato com a clínica.";
     case "auth/network-request-failed":
-      return "Falha de conexão com o servidor. Verifique sua internet e tente novamente.";
+      return "Sem conexão com a internet. Verifique sua rede e tente novamente.";
     case "auth/operation-not-allowed":
-      return "Login por e-mail/senha ainda não ativado no Firebase Authentication.";
+      return "O acesso por e-mail e senha está temporariamente indisponível.";
     default:
       return "Não foi possível concluir a autenticação. Tente novamente em instantes.";
   }
@@ -133,7 +133,7 @@ export async function signInWithEmail(
 ): Promise<{ user: User; role: UserRole; profile: PatientProfile | null }> {
   const auth = getFirebaseAuth();
   if (!auth) {
-    throw new Error("Firebase Authentication não está configurado.");
+    throw new Error("Serviço de acesso temporariamente indisponível.");
   }
 
   const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -146,7 +146,7 @@ export async function registerPatient(
 ): Promise<{ user: User; role: UserRole; profile: PatientProfile }> {
   const auth = getFirebaseAuth();
   if (!auth) {
-    throw new Error("Firebase Authentication não está configurado.");
+    throw new Error("Serviço de acesso temporariamente indisponível.");
   }
 
   const cleanName = input.fullName.trim();
@@ -179,26 +179,14 @@ export async function registerPatient(
     },
   };
 
-  const db = getFirebaseDb();
-  if (db) {
-    try {
-      await setDoc(doc(db, "users", credential.user.uid), {
-        ...profile,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      console.warn("Perfil criado no Auth, mas houve falha ao gravar no Firestore:", err);
-    }
-  }
-
+  // Os dados sensíveis são gravados encapsulados via /api/patient/profile após a sessão segura
   return { user: credential.user, role: "patient", profile };
 }
 
 export async function sendPasswordReset(email: string): Promise<void> {
   const auth = getFirebaseAuth();
   if (!auth) {
-    throw new Error("Firebase Authentication não está configurado.");
+    throw new Error("Serviço de acesso temporariamente indisponível.");
   }
 
   await sendPasswordResetEmail(auth, email.trim());

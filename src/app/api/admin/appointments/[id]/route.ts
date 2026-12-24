@@ -1,42 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
+import { serializeAppointmentDoc } from "@/lib/firebase/admin-serializers";
 import { getServerSession } from "@/lib/auth/server-session";
+import { sealField, unsealField } from "@/lib/security/crypto-vault";
+import {
+  SECURITY_API_HEADERS,
+  assertSameOrigin,
+  checkRateLimit,
+  isValidDocId,
+  readSafeJsonBody,
+} from "@/lib/security/request-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, private",
-};
-
 const ALLOWED_RETURN_DAYS = [15, 30, 60, 90] as const;
-
-function serializeDoc(id: string, data: Record<string, unknown>) {
-  const clean: Record<string, unknown> = { id };
-  for (const [key, value] of Object.entries(data)) {
-    if (
-      value &&
-      typeof value === "object" &&
-      "toDate" in value &&
-      typeof (value as { toDate: () => Date }).toDate === "function"
-    ) {
-      clean[key] = (value as { toDate: () => Date }).toDate().toISOString();
-    } else {
-      clean[key] = value;
-    }
-  }
-  return clean;
-}
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (!assertSameOrigin(request)) {
+    return NextResponse.json(
+      { error: "Solicitação não autorizada." },
+      { status: 403, headers: SECURITY_API_HEADERS }
+    );
+  }
+
   if (!isFirebaseAdminConfigured()) {
     return NextResponse.json(
-      { error: "Firebase Admin não configurado no servidor." },
-      { status: 503, headers: NO_STORE_HEADERS }
+      { error: "Serviço temporariamente indisponível." },
+      { status: 503, headers: SECURITY_API_HEADERS }
     );
   }
 
@@ -44,38 +39,50 @@ export async function PATCH(
   if (!session) {
     return NextResponse.json(
       { error: "Não autenticado." },
-      { status: 401, headers: NO_STORE_HEADERS }
+      { status: 401, headers: SECURITY_API_HEADERS }
     );
   }
   if (session.role !== "admin") {
     return NextResponse.json(
       { error: "Acesso restrito a administradores." },
-      { status: 403, headers: NO_STORE_HEADERS }
+      { status: 403, headers: SECURITY_API_HEADERS }
+    );
+  }
+
+  const rate = checkRateLimit(`admin:appointments:${session.uid}`, 60, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: "Muitas alterações seguidas. Aguarde alguns segundos." },
+      {
+        status: 429,
+        headers: {
+          ...SECURITY_API_HEADERS,
+          "Retry-After": String(rate.retryAfterSec),
+        },
+      }
     );
   }
 
   const { id } = await context.params;
-  if (!id || !id.trim()) {
+  if (!isValidDocId(id)) {
     return NextResponse.json(
       { error: "ID do atendimento inválido." },
-      { status: 400, headers: NO_STORE_HEADERS }
+      { status: 400, headers: SECURITY_API_HEADERS }
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const bodyResult = await readSafeJsonBody<{
+    action?: unknown;
+    returnDays?: unknown;
+  }>(request, 4096);
+  if (!bodyResult.ok) {
     return NextResponse.json(
-      { error: "Corpo da requisição inválido." },
-      { status: 400, headers: NO_STORE_HEADERS }
+      { error: bodyResult.error },
+      { status: bodyResult.status, headers: SECURITY_API_HEADERS }
     );
   }
 
-  const action =
-    typeof body === "object" && body !== null && "action" in body
-      ? (body as { action?: unknown }).action
-      : undefined;
+  const action = bodyResult.data?.action;
 
   const db = getAdminDb();
   const aptRef = db.collection("appointments").doc(id);
@@ -84,7 +91,7 @@ export async function PATCH(
   if (!aptSnap.exists) {
     return NextResponse.json(
       { error: "Atendimento não encontrado." },
-      { status: 404, headers: NO_STORE_HEADERS }
+      { status: 404, headers: SECURITY_API_HEADERS }
     );
   }
 
@@ -101,20 +108,17 @@ export async function PATCH(
     const updatedSnap = await aptRef.get();
     return NextResponse.json(
       {
-        appointment: serializeDoc(
+        appointment: serializeAppointmentDoc(
           updatedSnap.id,
           (updatedSnap.data() ?? {}) as Record<string, unknown>
         ),
       },
-      { status: 200, headers: NO_STORE_HEADERS }
+      { status: 200, headers: SECURITY_API_HEADERS }
     );
   }
 
   if (action === "complete_and_return") {
-    const returnDays =
-      typeof body === "object" && body !== null && "returnDays" in body
-        ? Number((body as { returnDays?: unknown }).returnDays)
-        : NaN;
+    const returnDays = Number(bodyResult.data?.returnDays);
 
     if (
       !ALLOWED_RETURN_DAYS.includes(
@@ -123,12 +127,13 @@ export async function PATCH(
     ) {
       return NextResponse.json(
         { error: "Prazo de retorno inválido. Escolha 15, 30, 60 ou 90 dias." },
-        { status: 400, headers: NO_STORE_HEADERS }
+        { status: 400, headers: SECURITY_API_HEADERS }
       );
     }
 
     const baseDateISO =
-      typeof existing.dateISO === "string" && /^\d{4}-\d{2}-\d{2}$/.test(existing.dateISO)
+      typeof existing.dateISO === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(existing.dateISO)
         ? existing.dateISO
         : new Date().toISOString().slice(0, 10);
 
@@ -138,15 +143,20 @@ export async function PATCH(
     const dueLabel = dueISO.split("-").reverse().join("/");
 
     const procedureName =
-      typeof existing.procedure === "string" ? existing.procedure : "Atendimento";
+      typeof existing.procedure === "string"
+        ? existing.procedure
+        : "Atendimento";
     const baseDateLabel =
       typeof existing.dateLabel === "string" ? existing.dateLabel : baseDateISO;
+
+    const plainPhone = unsealField(existing.patientPhone);
+    const returnNote = `Retorno programado automaticamente pelo administrador após conclusão em ${baseDateLabel}.`;
 
     const newReturnRef = db.collection("appointments").doc();
     const newReturnPayload = {
       patientId: existing.patientId ?? "",
       patientName: existing.patientName ?? "Paciente",
-      patientPhone: existing.patientPhone ?? "",
+      patientPhone: plainPhone ? sealField(plainPhone) : "",
       professional: existing.professional ?? null,
       procedure: `Retorno (${returnDays} dias) — ${procedureName}`,
       category: "retorno",
@@ -157,7 +167,7 @@ export async function PATCH(
       room: existing.room ?? "Consultório",
       returnDueDate: dueISO,
       reminderScheduled: true,
-      notes: `Retorno programado automaticamente pelo administrador após conclusão em ${baseDateLabel}.`,
+      notes: sealField(returnNote),
       createdBy: session.uid,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
@@ -180,21 +190,21 @@ export async function PATCH(
 
     return NextResponse.json(
       {
-        updatedAppointment: serializeDoc(
+        updatedAppointment: serializeAppointmentDoc(
           updatedSnap.id,
           (updatedSnap.data() ?? {}) as Record<string, unknown>
         ),
-        newReturnAppointment: serializeDoc(
+        newReturnAppointment: serializeAppointmentDoc(
           createdReturnSnap.id,
           (createdReturnSnap.data() ?? {}) as Record<string, unknown>
         ),
       },
-      { status: 200, headers: NO_STORE_HEADERS }
+      { status: 200, headers: SECURITY_API_HEADERS }
     );
   }
 
   return NextResponse.json(
     { error: "Ação administrativa inválida." },
-    { status: 400, headers: NO_STORE_HEADERS }
+    { status: 400, headers: SECURITY_API_HEADERS }
   );
 }

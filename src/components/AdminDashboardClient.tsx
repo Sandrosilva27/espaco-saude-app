@@ -5,9 +5,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "@/components/AuthProvider";
+import { AdminPatientChartModal } from "@/components/AdminPatientChartModal";
 import { BrandLogo } from "@/components/BrandLogo";
 import { FlaticonIcon, type FlaticonIconName } from "@/components/FlaticonIcon";
-import type { Appointment, AppointmentStatus } from "@/lib/firebase/types";
+import { calculateProfileCompletion } from "@/lib/clinic-catalog";
+import type {
+  Appointment,
+  AppointmentStatus,
+  PatientProfile,
+} from "@/lib/firebase/types";
+import { maskCPF, onlyDigits } from "@/lib/validators";
 import {
   TRANSITION_SPRING_PILL,
   cardEntrance,
@@ -29,6 +36,7 @@ const STATUS_BADGES: Record<AppointmentStatus, { label: string; cls: string }> =
 
 interface AdminDashboardClientProps {
   initialAppointments: Appointment[];
+  initialPatients?: PatientProfile[];
   initialPatientsCount: number;
   adminUser: {
     uid: string;
@@ -39,20 +47,33 @@ interface AdminDashboardClientProps {
 
 export function AdminDashboardClient({
   initialAppointments,
+  initialPatients = [],
   initialPatientsCount,
   adminUser,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const { logout } = useAuth();
   const [appointments, setAppointments] = useState<Appointment[]>(initialAppointments);
+  const [patients, setPatients] = useState<PatientProfile[]>(initialPatients);
   const [patientsCount, setPatientsCount] = useState<number>(initialPatientsCount);
+  const [activeTab, setActiveTab] = useState<"agenda" | "pacientes">("agenda");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"todos" | AppointmentStatus>("todos");
+  const [patientSearch, setPatientSearch] = useState("");
+  const [patientFilter, setPatientFilter] = useState<
+    "todos" | "completa" | "incompleta" | "alergias"
+  >("todos");
+  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [returnModalTarget, setReturnModalTarget] = useState<Appointment | null>(null);
   const [returnDays, setReturnDays] = useState<number>(30);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  const selectedPatient = useMemo(
+    () => patients.find((p) => p.id === selectedPatientId) ?? null,
+    [patients, selectedPatientId]
+  );
 
   const showToast = (text: string, type: "ok" | "err" = "ok") => {
     setToast({ type, text });
@@ -72,6 +93,47 @@ export function AdminDashboardClient({
     });
   }, [appointments, search, statusFilter]);
 
+  const appointmentCountByPatient = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const apt of appointments) {
+      if (apt.patientId) {
+        map.set(apt.patientId, (map.get(apt.patientId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [appointments]);
+
+  const filteredPatients = useMemo(() => {
+    const q = patientSearch.trim().toLowerCase();
+    const qDigits = onlyDigits(patientSearch);
+
+    return patients.filter((patient) => {
+      const completion = calculateProfileCompletion(patient);
+      const hasAllergy = Boolean(patient.allergies && patient.allergies.trim());
+
+      const matchesFilter =
+        patientFilter === "todos" ||
+        (patientFilter === "completa" && completion >= 80) ||
+        (patientFilter === "incompleta" && completion < 80) ||
+        (patientFilter === "alergias" && hasAllergy);
+
+      if (!matchesFilter) return false;
+      if (!q) return true;
+
+      const cpfDigits = onlyDigits(patient.cpf || "");
+      const phoneDigits = onlyDigits(patient.phone || "");
+
+      return (
+        patient.fullName.toLowerCase().includes(q) ||
+        patient.email.toLowerCase().includes(q) ||
+        (patient.healthPlan?.toLowerCase().includes(q) ?? false) ||
+        (patient.allergies?.toLowerCase().includes(q) ?? false) ||
+        (qDigits.length > 0 && cpfDigits.includes(qDigits)) ||
+        (qDigits.length > 0 && phoneDigits.includes(qDigits))
+      );
+    });
+  }, [patients, patientSearch, patientFilter]);
+
   const kpis = useMemo(() => {
     const total = appointments.length;
     const returnsPending = appointments.filter((a) => a.status === "retorno_pendente").length;
@@ -83,24 +145,46 @@ export function AdminDashboardClient({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      const res = await fetch("/api/admin/appointments", { cache: "no-store" });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
+      const [appointmentsRes, patientsRes] = await Promise.all([
+        fetch("/api/admin/appointments", { cache: "no-store" }),
+        fetch("/api/admin/patients", { cache: "no-store" }),
+      ]);
+
+      if (!appointmentsRes.ok) {
+        const err = (await appointmentsRes.json().catch(() => ({}))) as {
+          error?: string;
+        };
         showToast(err.error || "Não foi possível atualizar a agenda.", "err");
         return;
       }
-      const data = (await res.json()) as {
+
+      const appointmentsData = (await appointmentsRes.json()) as {
         appointments: Appointment[];
         patientsCount: number;
       };
-      setAppointments(data.appointments);
-      setPatientsCount(data.patientsCount);
-      showToast("Agenda sincronizada com o servidor.");
+      setAppointments(appointmentsData.appointments);
+      setPatientsCount(appointmentsData.patientsCount);
+
+      if (patientsRes.ok) {
+        const patientsData = (await patientsRes.json()) as {
+          patients: PatientProfile[];
+        };
+        setPatients(patientsData.patients);
+        setPatientsCount(patientsData.patients.length);
+      }
+
+      showToast("Agenda e pacientes atualizados.");
     } catch {
-      showToast("Falha de conexão ao atualizar agenda.", "err");
+      showToast("Falha de conexão ao atualizar dados.", "err");
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const handlePatientUpdated = (updated: PatientProfile) => {
+    setPatients((prev) =>
+      prev.map((p) => (p.id === updated.id ? updated : p))
+    );
   };
 
   const handleConfirm = async (id: string) => {
@@ -125,7 +209,7 @@ export function AdminDashboardClient({
       setAppointments((prev) =>
         prev.map((a) => (a.id === id ? payload.appointment! : a))
       );
-      showToast("Marcação confirmada no servidor e lembrete duplo ativado.");
+      showToast("Marcação confirmada e lembrete ativado.");
     } catch {
       showToast("Erro de rede ao confirmar marcação.", "err");
     } finally {
@@ -186,6 +270,7 @@ export function AdminDashboardClient({
     sub: string;
     icon: FlaticonIconName;
     accent: string;
+    onClick?: () => void;
   }[] = [
     {
       label: "Marcações na Agenda",
@@ -193,6 +278,7 @@ export function AdminDashboardClient({
       sub: `${kpis.confirmed} confirmadas`,
       icon: "calendar-check",
       accent: "bg-blue-50 text-blue-600",
+      onClick: () => setActiveTab("agenda"),
     },
     {
       label: "Retornos Pendentes",
@@ -200,6 +286,10 @@ export function AdminDashboardClient({
       sub: "Acompanhamento prioritário",
       icon: "rotate-right",
       accent: "bg-amber-50 text-amber-600",
+      onClick: () => {
+        setActiveTab("agenda");
+        setStatusFilter("retorno_pendente");
+      },
     },
     {
       label: "Alertas Programados",
@@ -211,9 +301,10 @@ export function AdminDashboardClient({
     {
       label: "Pacientes Cadastrados",
       value: patientsCount,
-      sub: "Base verificada no Firestore",
+      sub: "Toque para ver fichas",
       icon: "users",
       accent: "bg-emerald-50 text-emerald-600",
+      onClick: () => setActiveTab("pacientes"),
     },
   ];
 
@@ -278,7 +369,7 @@ export function AdminDashboardClient({
             </div>
             <div className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs text-slate-200">
               <FlaticonIcon name="shield-check" className="text-base text-emerald-400" />
-              <span>Sessão verificada no servidor (HttpOnly)</span>
+              <span>Acesso seguro ativo</span>
             </div>
           </div>
         </div>
@@ -316,30 +407,104 @@ export function AdminDashboardClient({
           animate="visible"
           className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
         >
-          {kpiCards.map((kpi) => (
-            <motion.div
-              key={kpi.label}
-              variants={cardEntrance}
-              className="rounded-[24px] border border-slate-200/80 bg-white p-5 shadow-md shadow-blue-950/5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500">{kpi.label}</span>
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-2xl ${kpi.accent}`}
-                >
-                  <FlaticonIcon name={kpi.icon} className="text-lg" />
+          {kpiCards.map((kpi) => {
+            const clickable = Boolean(kpi.onClick);
+            return (
+              <motion.div
+                key={kpi.label}
+                variants={cardEntrance}
+                onClick={kpi.onClick}
+                role={clickable ? "button" : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                onKeyDown={
+                  clickable
+                    ? (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          kpi.onClick?.();
+                        }
+                      }
+                    : undefined
+                }
+                className={`rounded-[24px] border border-slate-200/80 bg-white p-5 shadow-md shadow-blue-950/5 transition ${
+                  clickable
+                    ? "cursor-pointer hover:border-blue-200 hover:shadow-lg active:scale-[0.99]"
+                    : ""
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-500">{kpi.label}</span>
+                  <div
+                    className={`flex h-10 w-10 items-center justify-center rounded-2xl ${kpi.accent}`}
+                  >
+                    <FlaticonIcon name={kpi.icon} className="text-lg" />
+                  </div>
                 </div>
-              </div>
-              <p className="mt-3 text-3xl font-extrabold text-slate-900">{kpi.value}</p>
-              <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
-            </motion.div>
-          ))}
+                <p className="mt-3 text-3xl font-extrabold text-slate-900">{kpi.value}</p>
+                <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
+              </motion.div>
+            );
+          })}
         </motion.section>
 
-        {/* Main Grid: Appointments Control + Admin Return Alerts */}
+        {/* Primary Tab Switcher: Agenda & Retornos | Pacientes */}
+        <div className="inline-flex rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xs">
+          {(
+            [
+              {
+                id: "agenda",
+                label: "Agenda & Retornos",
+                icon: "calendar-check",
+                count: appointments.length,
+              },
+              {
+                id: "pacientes",
+                label: "Pacientes",
+                icon: "users",
+                count: patients.length,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                  active
+                    ? "text-white"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="admin-main-tab"
+                    transition={TRANSITION_SPRING_PILL}
+                    className="absolute inset-0 -z-10 rounded-xl bg-[#3b71f7] shadow-sm shadow-blue-600/25"
+                  />
+                )}
+                <FlaticonIcon name={tab.icon} className="text-sm" />
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    active
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Main Grid: Appointments Control or Patients Directory + Side Panel */}
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left: Appointments & Returns Manager */}
-          <section className="rounded-[28px] border border-slate-200/80 bg-white p-6 shadow-sm lg:col-span-8">
+          {/* Left: Appointments OR Patients */}
+          {activeTab === "agenda" ? (
+            <section className="rounded-[28px] border border-slate-200/80 bg-white p-6 shadow-sm lg:col-span-8">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900">
@@ -406,6 +571,7 @@ export function AdminDashboardClient({
               {filtered.map((apt) => {
                 const badge = STATUS_BADGES[apt.status] ?? STATUS_BADGES.aguardando;
                 const isBusy = busyId === apt.id;
+                const hasPatientChart = patients.some((p) => p.id === apt.patientId);
                 return (
                   <div
                     key={apt.id}
@@ -431,14 +597,26 @@ export function AdminDashboardClient({
                             <FlaticonIcon name="clock" className="text-xs" />
                             {apt.dateLabel} às {apt.time}
                           </span>
-                          <span className="inline-flex items-center gap-1.5">
-                            <FlaticonIcon name="phone-call" className="text-xs" />
-                            {apt.patientPhone}
-                          </span>
+                          {apt.patientPhone && (
+                            <span className="inline-flex items-center gap-1.5">
+                              <FlaticonIcon name="phone-call" className="text-xs" />
+                              {apt.patientPhone}
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {hasPatientChart && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPatientId(apt.patientId)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <FlaticonIcon name="file-medical" className="text-xs" />
+                            <span>Ver Ficha</span>
+                          </button>
+                        )}
                         {(apt.status === "aguardando" || apt.status === "retorno_pendente") && (
                           <button
                             type="button"
@@ -472,12 +650,204 @@ export function AdminDashboardClient({
               {filtered.length === 0 && (
                 <div className="rounded-2xl bg-slate-50 px-4 py-10 text-center text-xs text-slate-500">
                   {appointments.length === 0
-                    ? "Nenhum agendamento registrado ainda no Firestore."
+                    ? "Nenhum agendamento registrado ainda."
                     : "Nenhuma marcação encontrada para o filtro selecionado."}
                 </div>
               )}
             </div>
           </section>
+          ) : (
+            <section className="rounded-[28px] border border-slate-200/80 bg-white p-6 shadow-sm lg:col-span-8">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-900">
+                    Pacientes Cadastrados
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Pesquise por nome, CPF, e-mail, telefone, convênio ou alergias e abra a ficha completa.
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <FlaticonIcon
+                    name="search"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={patientSearch}
+                    onChange={(e) => setPatientSearch(e.target.value)}
+                    placeholder="Buscar nome, CPF, e-mail ou telefone..."
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs outline-none transition focus:border-blue-500 focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Patient Filter Pills */}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: "todos", label: "Todos" },
+                    { id: "completa", label: "Ficha Completa" },
+                    { id: "incompleta", label: "Ficha Incompleta" },
+                    { id: "alergias", label: "Com Alergias" },
+                  ] as const
+                ).map((f) => {
+                  const active = patientFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setPatientFilter(f.id)}
+                      className={`relative rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        active
+                          ? "text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="admin-patient-filter"
+                          transition={TRANSITION_SPRING_PILL}
+                          className="absolute inset-0 -z-10 rounded-full bg-[#3b71f7]"
+                        />
+                      )}
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Patients List */}
+              <div className="mt-5 space-y-3">
+                {filteredPatients.map((patient) => {
+                  const completion = calculateProfileCompletion(patient);
+                  const aptCount = appointmentCountByPatient.get(patient.id) ?? 0;
+                  const hasAllergy = Boolean(patient.allergies && patient.allergies.trim());
+
+                  return (
+                    <div
+                      key={patient.id}
+                      onClick={() => setSelectedPatientId(patient.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedPatientId(patient.id);
+                        }
+                      }}
+                      className="cursor-pointer rounded-2xl border border-slate-200/80 bg-[#fafcff] p-4 transition hover:border-blue-200 hover:bg-white hover:shadow-xs"
+                    >
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="flex min-w-0 items-start gap-3.5">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3b71f7] to-sky-500 text-xs font-extrabold text-white shadow-xs">
+                            {patient.avatarInitials || "ES"}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-extrabold text-slate-900">
+                                {patient.fullName}
+                              </span>
+                              {patient.bloodType && (
+                                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-200">
+                                  {patient.bloodType}
+                                </span>
+                              )}
+                              {patient.healthPlan && (
+                                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 ring-1 ring-blue-200">
+                                  {patient.healthPlan}
+                                </span>
+                              )}
+                              {hasAllergy && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
+                                  <FlaticonIcon name="exclamation" className="text-[10px]" />
+                                  Alergia
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                              {patient.cpf && (
+                                <span className="inline-flex items-center gap-1">
+                                  <FlaticonIcon name="id-badge" className="text-xs text-slate-400" />
+                                  {maskCPF(patient.cpf)}
+                                </span>
+                              )}
+                              {patient.phone && (
+                                <span className="inline-flex items-center gap-1">
+                                  <FlaticonIcon name="phone-call" className="text-xs text-slate-400" />
+                                  {patient.phone}
+                                </span>
+                              )}
+                              {patient.email && (
+                                <span className="inline-flex items-center gap-1 break-all">
+                                  <FlaticonIcon name="envelope" className="text-xs text-slate-400" />
+                                  {patient.email}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[11px]">
+                              <div className="flex items-center gap-2">
+                                <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      completion >= 80
+                                        ? "bg-emerald-500"
+                                        : "bg-[#3b71f7]"
+                                    }`}
+                                    style={{ width: `${completion}%` }}
+                                  />
+                                </div>
+                                <span className="font-semibold text-slate-600">
+                                  Ficha {completion}%
+                                </span>
+                              </div>
+                              <span className="font-semibold text-slate-500">
+                                {aptCount}{" "}
+                                {aptCount === 1 ? "atendimento" : "atendimentos"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedPatientId(patient.id);
+                          }}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 self-start rounded-xl bg-[#3b71f7] px-3.5 py-2 text-[11px] font-bold text-white shadow-xs transition hover:bg-blue-700 sm:self-center"
+                        >
+                          <FlaticonIcon name="file-medical" className="text-xs" />
+                          <span>Ver Ficha</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {filteredPatients.length === 0 && (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-12 text-center">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                      <FlaticonIcon name="users" className="text-xl" />
+                    </div>
+                    <p className="mt-3 text-xs font-bold text-slate-800">
+                      {patients.length === 0
+                        ? "Nenhum paciente cadastrado ainda"
+                        : "Nenhum paciente encontrado"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {patients.length === 0
+                        ? "Assim que novos pacientes criarem conta, as fichas aparecerão aqui."
+                        : "Tente buscar por outro termo ou limpar os filtros selecionados."}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* Right: Admin Automatic Return Alerts Panel */}
           <aside className="space-y-5 lg:col-span-4">
@@ -523,20 +893,20 @@ export function AdminDashboardClient({
 
             <section className="rounded-[28px] bg-gradient-to-br from-[#0b1324] to-[#16274a] p-5 text-white shadow-lg">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-300">
-                Proteção Server-Side Ativa
+                Gestão Clínica
               </span>
-              <h3 className="mt-3 text-sm font-extrabold">Infraestrutura Validada no Servidor</h3>
+              <h3 className="mt-3 text-sm font-extrabold">Clínica Espaço Saúde</h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Sessão assinada com cookie HttpOnly e operações administrativas auditadas pelo
-                Firebase Admin SDK:
+                Acompanhe atendimentos, retornos programados e lembretes da clínica com total
+                proteção e privacidade LGPD.
               </p>
               <div className="mt-4 grid grid-cols-2 gap-2.5 text-[11px]">
                 {(
                   [
-                    { icon: "shield-check", label: "Auth & LGPD", color: "text-emerald-300" },
-                    { icon: "file-medical-alt", label: "Firestore DB", color: "text-sky-300" },
-                    { icon: "bell-ring", label: "Alertas Push", color: "text-amber-300" },
-                    { icon: "hospital", label: "Web Hosting", color: "text-blue-300" },
+                    { icon: "shield-check", label: "Privacidade LGPD", color: "text-emerald-300" },
+                    { icon: "calendar-check", label: "Agenda Central", color: "text-sky-300" },
+                    { icon: "bell-ring", label: "Retornos & Alertas", color: "text-amber-300" },
+                    { icon: "hospital", label: "Equipe Clínica", color: "text-blue-300" },
                   ] as const
                 ).map((svc) => (
                   <div
@@ -552,6 +922,21 @@ export function AdminDashboardClient({
           </aside>
         </div>
       </main>
+
+      {/* Modal: Ficha Completa do Paciente */}
+      <AdminPatientChartModal
+        patient={selectedPatient}
+        appointments={appointments}
+        onClose={() => setSelectedPatientId(null)}
+        onPatientUpdated={handlePatientUpdated}
+        onConfirmAppointment={(id) => void handleConfirm(id)}
+        onOpenReturnModal={(apt) => {
+          setSelectedPatientId(null);
+          setReturnModalTarget(apt);
+          setReturnDays(30);
+        }}
+        busyAppointmentId={busyId}
+      />
 
       {/* Modal: Concluir Procedimento & Programar Retorno */}
       <AnimatePresence>
@@ -614,9 +999,9 @@ export function AdminDashboardClient({
               </div>
 
               <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
-                Ao confirmar, o atendimento atual será marcado como <strong>Realizado</strong> no
-                servidor e um novo retorno será inserido automaticamente no cronograma do paciente
-                com alerta duplo.
+                Ao confirmar, o atendimento atual será marcado como <strong>Realizado</strong> e
+                um novo retorno será inserido automaticamente no cronograma do paciente com alerta
+                duplo.
               </p>
 
               <div className="mt-5 flex justify-end gap-2">

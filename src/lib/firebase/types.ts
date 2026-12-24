@@ -28,6 +28,8 @@ export interface PatientProfile {
   address?: string;
   notes?: string;
   lgpdConsent: LgpdConsent;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type AppointmentStatus =

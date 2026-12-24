@@ -6,26 +6,13 @@ import { AdminLoginGate } from "@/components/AdminLoginGate";
 import { BrandLogo } from "@/components/BrandLogo";
 import { getServerSession } from "@/lib/auth/server-session";
 import { getAdminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
-import type { Appointment } from "@/lib/firebase/types";
+import {
+  serializeAppointmentDoc,
+  serializePatientDoc,
+} from "@/lib/firebase/admin-serializers";
+import type { Appointment, PatientProfile } from "@/lib/firebase/types";
 
 export const dynamic = "force-dynamic";
-
-function serializeDoc(id: string, data: Record<string, unknown>): Appointment {
-  const clean: Record<string, unknown> = { id };
-  for (const [key, value] of Object.entries(data)) {
-    if (
-      value &&
-      typeof value === "object" &&
-      "toDate" in value &&
-      typeof (value as { toDate: () => Date }).toDate === "function"
-    ) {
-      clean[key] = (value as { toDate: () => Date }).toDate().toISOString();
-    } else {
-      clean[key] = value;
-    }
-  }
-  return clean as unknown as Appointment;
-}
 
 export default async function AdminPage() {
   if (!isFirebaseAdminConfigured()) {
@@ -33,23 +20,12 @@ export default async function AdminPage() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#041226] px-6 py-12 text-white">
         <BrandLogo variant="dark" />
         <div className="mt-8 w-full max-w-md rounded-[28px] border border-white/10 bg-[#091c3a] p-6 text-center shadow-2xl">
-          <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-            Configuração de Servidor Pendente
-          </p>
           <h1 className="mt-2 text-lg font-extrabold text-white">
-            Firebase Admin SDK não configurado
+            Painel temporariamente indisponível
           </h1>
           <p className="mt-2 text-xs leading-relaxed text-slate-300">
-            Por segurança (fail-closed), o painel administrativo só é liberado quando as
-            credenciais de servidor{" "}
-            <code className="rounded bg-white/10 px-1.5 py-0.5 text-sky-300">
-              FIREBASE_ADMIN_CLIENT_EMAIL
-            </code>{" "}
-            e{" "}
-            <code className="rounded bg-white/10 px-1.5 py-0.5 text-sky-300">
-              FIREBASE_ADMIN_PRIVATE_KEY
-            </code>{" "}
-            estão configuradas no servidor.
+            Não foi possível carregar o painel administrativo no momento. Tente novamente em
+            instantes.
           </p>
           <Link
             href="/"
@@ -74,7 +50,7 @@ export default async function AdminPage() {
 
   const db = getAdminDb();
   let appointments: Appointment[] = [];
-  let patientsCount = 0;
+  let patients: PatientProfile[] = [];
 
   try {
     let appointmentsSnap;
@@ -88,23 +64,40 @@ export default async function AdminPage() {
     }
 
     appointments = appointmentsSnap.docs.map((doc) =>
-      serializeDoc(doc.id, doc.data() as Record<string, unknown>)
+      serializeAppointmentDoc(doc.id, doc.data() as Record<string, unknown>)
     );
 
-    const patientsSnap = await db
-      .collection("users")
-      .where("role", "==", "patient")
-      .get();
-    patientsCount = patientsSnap.size;
+    const [patientsSnap, notesSnap] = await Promise.all([
+      db.collection("users").where("role", "==", "patient").get(),
+      db.collection("admin_patient_notes").get().catch(() => null),
+    ]);
+
+    const privateNotesMap = new Map<string, unknown>();
+    if (notesSnap) {
+      for (const noteDoc of notesSnap.docs) {
+        privateNotesMap.set(noteDoc.id, noteDoc.data()?.notes);
+      }
+    }
+
+    patients = patientsSnap.docs
+      .map((doc) =>
+        serializePatientDoc(
+          doc.id,
+          doc.data() as Record<string, unknown>,
+          privateNotesMap.get(doc.id)
+        )
+      )
+      .sort((a, b) => a.fullName.localeCompare(b.fullName, "pt-BR"));
   } catch {
     appointments = [];
-    patientsCount = 0;
+    patients = [];
   }
 
   return (
     <AdminDashboardClient
       initialAppointments={appointments}
-      initialPatientsCount={patientsCount}
+      initialPatients={patients}
+      initialPatientsCount={patients.length}
       adminUser={{
         uid: session.uid,
         email: session.email,

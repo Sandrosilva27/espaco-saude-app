@@ -50,28 +50,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const [resolved, serverRes] = await Promise.all([
-        resolveUserSession(firebaseUser),
-        fetch("/api/auth/session", { cache: "no-store" })
-          .then((res) => (res.ok ? (res.json() as Promise<ServerSessionPayload>) : null))
-          .catch(() => null),
-      ]);
+      const serverRes = await fetch("/api/auth/session", { cache: "no-store" })
+        .then((res) => (res.ok ? (res.json() as Promise<ServerSessionPayload>) : null))
+        .catch(() => null);
 
-      // Quando o Admin SDK está ativo no servidor, o papel confiável vem exclusivamente do servidor
       let confirmedRole: UserRole = "patient";
       if (serverRes?.adminSdkConfigured) {
         confirmedRole =
           serverRes.authenticated && serverRes.role === "admin" ? "admin" : "patient";
       } else {
-        // Sem Admin SDK configurado no servidor, nunca eleva para admin no cliente (fail-closed)
         confirmedRole = "patient";
+      }
+
+      let resolvedProfile: PatientProfile | null = null;
+      if (serverRes?.authenticated) {
+        const profileRes = await fetch("/api/patient/profile", {
+          cache: "no-store",
+        })
+          .then((res) =>
+            res.ok ? (res.json() as Promise<{ profile?: PatientProfile }>) : null
+          )
+          .catch(() => null);
+
+        if (profileRes?.profile) {
+          resolvedProfile = { ...profileRes.profile, role: confirmedRole };
+        }
+      }
+
+      if (!resolvedProfile) {
+        const resolved = await resolveUserSession(firebaseUser);
+        resolvedProfile = resolved.profile
+          ? { ...resolved.profile, role: confirmedRole, notes: "" }
+          : null;
       }
 
       setUser(firebaseUser);
       setRole(confirmedRole);
-      setProfile(
-        resolved.profile ? { ...resolved.profile, role: confirmedRole } : null
-      );
+      setProfile(resolvedProfile);
       setLoading(false);
       return confirmedRole;
     } catch {

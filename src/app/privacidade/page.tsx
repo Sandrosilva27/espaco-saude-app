@@ -67,8 +67,8 @@ export default function PrivacidadePage() {
               2. Segurança e Armazenamento
             </h2>
             <p className="text-sm leading-relaxed text-slate-600">
-              A plataforma é estruturada para integração com <strong>Firebase Authentication</strong>{" "}
-              e <strong>Cloud Firestore</strong> com controle estrito de acesso por perfil
+              A plataforma utiliza <strong>autenticação segura</strong> e{" "}
+              <strong>armazenamento em nuvem</strong> com controle estrito de acesso por perfil
               (Paciente e Administrador da Clínica), criptografia em trânsito (HTTPS/TLS) e regras
               de segurança que impedem que um paciente acesse registros de terceiros.
             </p>

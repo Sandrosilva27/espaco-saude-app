@@ -1,37 +1,17 @@
 import { NextResponse } from "next/server";
 import { getAdminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
+import { serializeAppointmentDoc } from "@/lib/firebase/admin-serializers";
 import { getServerSession } from "@/lib/auth/server-session";
-import type { Appointment } from "@/lib/firebase/types";
+import { SECURITY_API_HEADERS } from "@/lib/security/request-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, private",
-};
-
-function serializeDoc(id: string, data: Record<string, unknown>): Appointment {
-  const clean: Record<string, unknown> = { id };
-  for (const [key, value] of Object.entries(data)) {
-    if (
-      value &&
-      typeof value === "object" &&
-      "toDate" in value &&
-      typeof (value as { toDate: () => Date }).toDate === "function"
-    ) {
-      clean[key] = (value as { toDate: () => Date }).toDate().toISOString();
-    } else {
-      clean[key] = value;
-    }
-  }
-  return clean as unknown as Appointment;
-}
-
 export async function GET() {
   if (!isFirebaseAdminConfigured()) {
     return NextResponse.json(
-      { error: "Firebase Admin não configurado no servidor." },
-      { status: 503, headers: NO_STORE_HEADERS }
+      { error: "Serviço temporariamente indisponível." },
+      { status: 503, headers: SECURITY_API_HEADERS }
     );
   }
 
@@ -39,13 +19,13 @@ export async function GET() {
   if (!session) {
     return NextResponse.json(
       { error: "Não autenticado." },
-      { status: 401, headers: NO_STORE_HEADERS }
+      { status: 401, headers: SECURITY_API_HEADERS }
     );
   }
   if (session.role !== "admin") {
     return NextResponse.json(
       { error: "Acesso restrito a administradores." },
-      { status: 403, headers: NO_STORE_HEADERS }
+      { status: 403, headers: SECURITY_API_HEADERS }
     );
   }
 
@@ -62,7 +42,7 @@ export async function GET() {
     }
 
     const appointments = appointmentsSnap.docs.map((doc) =>
-      serializeDoc(doc.id, doc.data() as Record<string, unknown>)
+      serializeAppointmentDoc(doc.id, doc.data() as Record<string, unknown>)
     );
 
     const patientsSnap = await db
@@ -75,12 +55,12 @@ export async function GET() {
         appointments,
         patientsCount: patientsSnap.size,
       },
-      { status: 200, headers: NO_STORE_HEADERS }
+      { status: 200, headers: SECURITY_API_HEADERS }
     );
   } catch {
     return NextResponse.json(
-      { error: "Erro ao consultar atendimentos no servidor." },
-      { status: 500, headers: NO_STORE_HEADERS }
+      { error: "Não foi possível carregar os atendimentos no momento." },
+      { status: 500, headers: SECURITY_API_HEADERS }
     );
   }
 }

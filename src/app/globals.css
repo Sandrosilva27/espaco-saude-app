@@ -29,12 +29,6 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Pixel-perfect baseline alignment for Flaticon UIcons */
-i.fi::before {
-  display: block;
-  line-height: 1;
-}
-
 /* Inspira UI ShimmerButton keyframes */
 @keyframes shimmer-btn-shimmer-slide {
   to {
