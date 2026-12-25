@@ -306,7 +306,7 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Mobile Floating Liquid Glass Bottom Bar (retracts on scroll down, returns on scroll up) */}
+      {/* Mobile Floating White Bottom Bar with discreet blue border (retracts on scroll down, returns on scroll up) */}
       <motion.nav
         aria-label="Navegação principal mobile"
         initial={false}
@@ -325,71 +325,92 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
                 transition: { duration: 0.24, ease: EASE_EXIT },
               }
         }
-        className={`fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md overflow-hidden rounded-[30px] border border-white/35 bg-gradient-to-b from-[#3b71f7]/72 via-[#2b62eb]/66 to-[#1d4ed8]/76 px-2 py-2 text-white shadow-[0_18px_40px_-10px_rgba(30,64,175,0.45),inset_0_1px_1.5px_rgba(255,255,255,0.55),inset_0_-1px_1px_rgba(15,23,42,0.2)] backdrop-blur-2xl backdrop-saturate-150 lg:hidden ${
+        className={`fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md overflow-hidden rounded-[30px] border-[1.5px] border-[#1d4ed8]/65 bg-white/95 px-2 pb-2.5 pt-2 text-[#0f295c] shadow-[0_14px_34px_-10px_rgba(29,78,216,0.28),0_2px_10px_rgba(15,23,42,0.06)] backdrop-blur-xl lg:hidden ${
           dockVisible ? "pointer-events-auto" : "pointer-events-none"
         }`}
       >
-        {/* Specular liquid glass top highlight */}
+        {/* Subtle top edge highlight */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent"
+          className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-blue-100/90 to-transparent"
         />
 
-        <div className="relative grid grid-cols-5 gap-1">
-          {PATIENT_NAV.map((item) => {
+        <div className="relative grid grid-cols-5 items-stretch">
+          {PATIENT_NAV.map((item, idx) => {
             const isActive = item.exact
               ? pathname === item.href
               : pathname.startsWith(item.href);
+            const nextItem = PATIENT_NAV[idx + 1];
+            const isNextActive = nextItem
+              ? nextItem.exact
+                ? pathname === nextItem.href
+                : pathname.startsWith(nextItem.href)
+              : false;
+            const showDivider = idx < PATIENT_NAV.length - 1 && !isActive && !isNextActive;
 
             return (
-              <Link
+              <div
                 key={item.href}
-                href={item.href}
-                className={`relative flex flex-col items-center justify-center rounded-[22px] py-2 text-[10px] font-semibold transition-colors ${
-                  isActive ? "text-white" : "text-white/80 hover:text-white"
+                className={`relative flex ${
+                  showDivider ? "border-r border-slate-200/80" : ""
                 }`}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId="patient-mobile-pill"
-                    transition={TRANSITION_SPRING_PILL}
-                    className="absolute inset-0 -z-10 rounded-[22px] bg-white/25 shadow-[inset_0_1px_1px_rgba(255,255,255,0.65),0_4px_14px_rgba(15,23,42,0.14)] ring-1 ring-white/45 backdrop-blur-md"
-                  />
-                )}
-                <motion.span
-                  animate={{ scale: isActive ? 1.12 : 1, y: isActive ? -1 : 0 }}
-                  transition={TRANSITION_SPRING_PILL}
-                  className="relative inline-flex"
+                <Link
+                  href={item.href}
+                  className={`relative flex w-full flex-col items-center justify-center rounded-[22px] py-2 text-[10px] font-bold transition-colors ${
+                    isActive
+                      ? "text-white"
+                      : "text-[#0f295c] hover:text-[#1d4ed8]"
+                  }`}
                 >
-                  <FlaticonIcon
-                    name={item.icon}
-                    variant={isActive ? "sr" : "rr"}
-                    className="text-[19px] drop-shadow-[0_1px_2px_rgba(15,23,42,0.22)]"
-                  />
-                  <AnimatePresence>
-                    {item.href === "/paciente/mensagens" &&
-                      unreadMessagesCount > 0 && (
-                        <motion.span
-                          key="mobile-unread-badge"
-                          initial={{ opacity: 0, scale: 0.6 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.6 }}
-                          transition={{ duration: 0.18, ease: EASE_EMPHASIZED }}
-                          aria-label={`${unreadMessagesCount} mensagens não lidas`}
-                          className="absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-extrabold leading-none text-white ring-2 ring-blue-600"
-                        >
-                          {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
-                        </motion.span>
-                      )}
-                  </AnimatePresence>
-                </motion.span>
-                <span className="mt-1 drop-shadow-[0_1px_1px_rgba(15,23,42,0.15)]">
-                  {item.label}
-                </span>
-              </Link>
+                  {isActive && (
+                    <motion.span
+                      layoutId="patient-mobile-pill"
+                      transition={TRANSITION_SPRING_PILL}
+                      className="absolute inset-0 -z-10 rounded-[22px] bg-gradient-to-b from-[#1a63f6] to-[#0b40c6] shadow-[0_6px_16px_-4px_rgba(26,99,246,0.5)]"
+                    />
+                  )}
+                  <motion.span
+                    animate={{ scale: isActive ? 1.08 : 1, y: isActive ? -1 : 0 }}
+                    transition={TRANSITION_SPRING_PILL}
+                    className="relative inline-flex"
+                  >
+                    <FlaticonIcon
+                      name={item.icon}
+                      variant={isActive ? "sr" : "rr"}
+                      className="text-[19px]"
+                    />
+                    <AnimatePresence>
+                      {item.href === "/paciente/mensagens" &&
+                        unreadMessagesCount > 0 && (
+                          <motion.span
+                            key="mobile-unread-badge"
+                            initial={{ opacity: 0, scale: 0.6 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.6 }}
+                            transition={{ duration: 0.18, ease: EASE_EMPHASIZED }}
+                            aria-label={`${unreadMessagesCount} mensagens não lidas`}
+                            className={`absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-extrabold leading-none text-white ring-2 ${
+                              isActive ? "ring-blue-600" : "ring-white"
+                            }`}
+                          >
+                            {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
+                          </motion.span>
+                        )}
+                    </AnimatePresence>
+                  </motion.span>
+                  <span className="mt-1">{item.label}</span>
+                </Link>
+              </div>
             );
           })}
         </div>
+
+        {/* Sleek centered blue accent indicator */}
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-1.5 h-[3.5px] w-10 rounded-full bg-[#1a63f6]/85"
+        />
       </motion.nav>
 
       {/* Floating Live Clinic Reply Banner (elderly-friendly high contrast) */}

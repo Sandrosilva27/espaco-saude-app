@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "@/components/AuthProvider";
 import { AdminPatientChartModal } from "@/components/AdminPatientChartModal";
-import { BrandLogo } from "@/components/BrandLogo";
 import { FlaticonIcon, type FlaticonIconName } from "@/components/FlaticonIcon";
 import { calculateProfileCompletion } from "@/lib/clinic-catalog";
 import {
@@ -390,7 +389,11 @@ export function AdminDashboardClient({
     value: number;
     sub: string;
     icon: FlaticonIconName;
-    accent: string;
+    barColor: string;
+    iconColor: string;
+    washBg: string;
+    watermarkColor: string;
+    chevronBg: string;
     highlight?: boolean;
     onClick?: () => void;
   }[] = [
@@ -399,7 +402,11 @@ export function AdminDashboardClient({
       value: kpis.total,
       sub: `${kpis.confirmed} confirmadas`,
       icon: "calendar-check",
-      accent: "bg-blue-50 text-blue-600",
+      barColor: "bg-[#3b71f7]",
+      iconColor: "text-[#2563eb]",
+      washBg: "bg-blue-50/90",
+      watermarkColor: "text-blue-500/20",
+      chevronBg: "bg-blue-100/90 text-blue-600",
       onClick: () => setActiveTab("agenda"),
     },
     {
@@ -407,7 +414,11 @@ export function AdminDashboardClient({
       value: kpis.returnsPending,
       sub: "Acompanhamento prioritário",
       icon: "rotate-right",
-      accent: "bg-amber-50 text-amber-600",
+      barColor: "bg-amber-500",
+      iconColor: "text-amber-500",
+      washBg: "bg-amber-50/90",
+      watermarkColor: "text-amber-500/20",
+      chevronBg: "bg-amber-100/90 text-amber-600",
       onClick: () => {
         setActiveTab("agenda");
         setStatusFilter("retorno_pendente");
@@ -419,12 +430,17 @@ export function AdminDashboardClient({
       sub:
         unreadMessagesCount > 0
           ? "Novas mensagens aguardando resposta"
-          : "Abrir fila de conversas →",
+          : "Abrir fila de conversas",
       icon: "comment-medical",
-      accent:
+      barColor: unreadMessagesCount > 0 ? "bg-rose-500" : "bg-sky-500",
+      iconColor: unreadMessagesCount > 0 ? "text-rose-500" : "text-sky-600",
+      washBg: unreadMessagesCount > 0 ? "bg-rose-50/90" : "bg-sky-50/90",
+      watermarkColor:
+        unreadMessagesCount > 0 ? "text-rose-500/20" : "text-sky-500/20",
+      chevronBg:
         unreadMessagesCount > 0
-          ? "bg-rose-50 text-rose-600"
-          : "bg-sky-50 text-sky-600",
+          ? "bg-rose-100/90 text-rose-600"
+          : "bg-sky-100/90 text-sky-600",
       highlight: unreadMessagesCount > 0,
       onClick: () => router.push("/admin/mensagens"),
     },
@@ -433,39 +449,71 @@ export function AdminDashboardClient({
       value: patientsCount,
       sub: "Toque para ver fichas",
       icon: "users",
-      accent: "bg-emerald-50 text-emerald-600",
+      barColor: "bg-emerald-500",
+      iconColor: "text-emerald-600",
+      washBg: "bg-emerald-50/90",
+      watermarkColor: "text-emerald-500/20",
+      chevronBg: "bg-emerald-100/90 text-emerald-600",
       onClick: () => setActiveTab("pacientes"),
     },
   ];
 
   return (
     <div className="min-h-screen bg-[#f5f8ff] pb-16">
-      {/* Executive Dark Header */}
-      <header className="bg-[#0b1324] pb-16 pt-8 text-white">
-        <div className="mx-auto max-w-7xl px-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <Link href="/">
-                <BrandLogo variant="dark" />
-              </Link>
-              <span className="hidden rounded-full border border-sky-400/30 bg-sky-500/15 px-3 py-1 text-xs font-bold text-sky-300 sm:inline-flex">
-                Painel do Administrador • Dono da Clínica
-              </span>
-            </div>
+      {/* Executive Dark-Navy Hero Canvas */}
+      <header className="relative overflow-hidden bg-gradient-to-b from-[#060d1b] via-[#081226] to-[#0a162e] pb-10 pt-6 text-white">
+        {/* Ambient background glows */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-blue-600/15 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -left-24 top-48 h-64 w-64 rounded-full bg-sky-500/10 blur-3xl"
+        />
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Link
-                href="/admin/mensagens"
-                className="relative inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563eb] to-sky-500 px-4 py-2 text-xs font-extrabold text-white shadow-lg shadow-blue-600/35 ring-1 ring-sky-300/40 transition hover:brightness-110 active:scale-[0.98]"
-              >
-                <FlaticonIcon name="comment-medical" className="text-sm" />
-                <span>Central de Mensagens</span>
-                {unreadMessagesCount > 0 && (
-                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-extrabold text-white ring-2 ring-white/90">
-                    {unreadMessagesCount > 99 ? "99+" : unreadMessagesCount}
-                  </span>
-                )}
-              </Link>
+        <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
+          {/* Top Brand Banner Card */}
+          <div className="relative flex items-center justify-between gap-4 overflow-hidden rounded-[24px] border border-white/12 bg-gradient-to-r from-[#0d1930] via-[#0e1c36] to-[#0d2859] px-4 py-3.5 shadow-lg shadow-black/30 sm:px-5">
+            {/* Decorative soft right blue glow wave */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-10 -right-6 h-32 w-56 rounded-full bg-gradient-to-tl from-[#1b6ef3]/35 via-sky-400/15 to-transparent blur-2xl"
+            />
+
+            <Link
+              href="/"
+              className="relative flex min-w-0 items-center gap-3.5 transition hover:opacity-95"
+            >
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-slate-200 to-slate-400 p-[2px] shadow-md shadow-black/30">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/brand/emblem.png"
+                  alt="Clínica Espaço Saúde"
+                  width={44}
+                  height={44}
+                  className="h-full w-full rounded-full object-cover"
+                />
+              </div>
+              <div className="h-10 w-px shrink-0 bg-white/15" />
+              <div className="min-w-0 leading-tight">
+                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-slate-300">
+                  Clínica
+                </p>
+                <p className="truncate text-lg font-extrabold tracking-tight sm:text-xl">
+                  <span className="text-[#22b8ff]">espaço</span>{" "}
+                  <span className="text-white">saúde</span>
+                </p>
+                <p className="truncate text-[11px] font-medium text-slate-300/90">
+                  Cuidando de você e da sua família
+                </p>
+              </div>
+            </Link>
+
+            <div className="relative flex shrink-0 items-center gap-2">
+              <span className="hidden rounded-full border border-white/12 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-200 md:inline-flex">
+                {adminUser.displayName || adminUser.email}
+              </span>
               <button
                 type="button"
                 onClick={handleToggleMute}
@@ -482,58 +530,219 @@ export function AdminDashboardClient({
                   className="text-sm"
                 />
               </button>
-              <span className="hidden rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 md:inline-flex">
-                {adminUser.displayName || adminUser.email}
-              </span>
-              <button
-                type="button"
-                disabled={refreshing}
-                onClick={handleRefresh}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-60"
-              >
-                <FlaticonIcon name="refresh" className="text-xs" />
-                <span>{refreshing ? "Atualizando..." : "Atualizar"}</span>
-              </button>
-              <Link
-                href="/paciente"
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
-              >
-                <span>Ver visão do Paciente</span>
-                <FlaticonIcon name="arrow-up-right" className="text-xs" />
-              </Link>
-              <button
-                type="button"
-                onClick={async () => {
-                  await logout();
-                  router.replace("/");
-                  router.refresh();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
-              >
-                <span>Sair</span>
-              </button>
             </div>
           </div>
 
-          <div className="mt-8 flex flex-col justify-between gap-4 md:flex-row md:items-end">
-            <div>
-              <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-                Controle Central de Marcações e Retornos
-              </h1>
-              <p className="mt-1.5 max-w-2xl text-sm text-slate-300">
-                Gerencie a agenda da clínica, confirme procedimentos e programe retornos com
-                lembretes automáticos para o paciente e para a gestão.
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs text-slate-200">
-              <FlaticonIcon name="shield-check" className="text-base text-emerald-400" />
-              <span>Acesso seguro ativo</span>
-            </div>
+          {/* 2x2 Action Pill Buttons Grid (4-col on desktop) */}
+          <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
+            <Link
+              href="/admin/mensagens"
+              className="group relative flex items-center justify-between gap-2 rounded-full bg-gradient-to-r from-[#1b74ff] via-[#1260f5] to-[#0a48e6] px-4 py-3 text-xs font-extrabold text-white shadow-[0_8px_24px_-4px_rgba(27,116,255,0.55)] ring-1 ring-sky-300/40 transition hover:brightness-110 active:scale-[0.98]"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <FlaticonIcon name="comment-medical" className="shrink-0 text-sm" />
+                <span className="truncate">Central de Mensagens</span>
+                {unreadMessagesCount > 0 && (
+                  <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-extrabold text-white ring-2 ring-white/90">
+                    {unreadMessagesCount > 99 ? "99+" : unreadMessagesCount}
+                  </span>
+                )}
+              </span>
+              <FlaticonIcon
+                name="arrow-small-right"
+                className="shrink-0 text-sm opacity-90 transition-transform group-hover:translate-x-0.5"
+              />
+            </Link>
+
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={handleRefresh}
+              className="group flex items-center justify-between gap-2 rounded-full border border-white/12 bg-[#111c33]/90 px-4 py-3 text-xs font-bold text-white transition hover:bg-[#182848] active:scale-[0.98] disabled:opacity-60"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <FlaticonIcon
+                  name="refresh"
+                  className={`shrink-0 text-sm text-sky-300 ${refreshing ? "animate-spin" : ""}`}
+                />
+                <span className="truncate">
+                  {refreshing ? "Atualizando..." : "Atualizar"}
+                </span>
+              </span>
+              <FlaticonIcon
+                name="arrow-small-right"
+                className="shrink-0 text-sm text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-white"
+              />
+            </button>
+
+            <Link
+              href="/paciente"
+              className="group flex items-center justify-between gap-2 rounded-full border border-white/12 bg-[#111c33]/90 px-4 py-3 text-xs font-bold text-white transition hover:bg-[#182848] active:scale-[0.98]"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <FlaticonIcon name="eye" className="shrink-0 text-sm text-slate-200" />
+                <span className="truncate">Ver visão do Paciente</span>
+              </span>
+              <FlaticonIcon
+                name="arrow-up-right"
+                className="shrink-0 text-sm text-slate-300 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+              />
+            </Link>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+                router.replace("/");
+                router.refresh();
+              }}
+              className="group flex items-center justify-between gap-2 rounded-full border border-rose-400/25 bg-gradient-to-r from-[#3a1224] to-[#2a0e1d] px-4 py-3 text-xs font-bold text-rose-100 transition hover:brightness-115 active:scale-[0.98]"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <FlaticonIcon
+                  name="log-out"
+                  className="shrink-0 text-sm text-rose-300"
+                />
+                <span className="truncate">Sair</span>
+              </span>
+              <FlaticonIcon
+                name="arrow-small-right"
+                className="shrink-0 text-sm text-rose-300/80 transition-transform group-hover:translate-x-0.5"
+              />
+            </button>
           </div>
+
+          {/* Hero Title + Subtitle */}
+          <div className="mt-7">
+            <h1 className="text-[28px] font-extrabold leading-[1.14] tracking-tight text-white sm:text-3xl lg:text-4xl">
+              Controle Central de Marcações e Retornos
+            </h1>
+            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-[15px]">
+              Gerencie a agenda da clínica, confirme procedimentos e programe retornos com
+              lembretes automáticos para o paciente e para a gestão.
+            </p>
+          </div>
+
+          {/* Full-Width Emerald-Glow Security Status Bar */}
+          <div className="relative mt-5 flex items-center justify-between overflow-hidden rounded-full border border-white/12 bg-[#0d182d]/90 px-4 py-3 text-xs font-medium text-slate-200 shadow-inner shadow-black/20">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-4 top-1/2 h-16 w-28 -translate-y-1/2 rounded-full bg-emerald-500/25 blur-xl"
+            />
+            <div className="relative flex items-center gap-2.5">
+              <FlaticonIcon
+                name="shield-check"
+                className="text-base text-emerald-400"
+              />
+              <span className="font-semibold text-white">Acesso seguro ativo</span>
+            </div>
+            <span className="relative hidden text-[11px] text-emerald-300/90 sm:inline">
+              Sessão protegida • AES-256-GCM
+            </span>
+          </div>
+
+          {/* Redesigned High-Contrast White KPI Cards inside dark canvas */}
+          <motion.section
+            variants={staggerContainer}
+            initial="hidden"
+            animate="visible"
+            className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+          >
+            {kpiCards.map((kpi) => {
+              const clickable = Boolean(kpi.onClick);
+              return (
+                <motion.div
+                  key={kpi.label}
+                  variants={cardEntrance}
+                  onClick={kpi.onClick}
+                  role={clickable ? "button" : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onKeyDown={
+                    clickable
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            kpi.onClick?.();
+                          }
+                        }
+                      : undefined
+                  }
+                  className={`group relative overflow-hidden rounded-[26px] bg-white p-5 shadow-xl shadow-black/25 transition ${
+                    kpi.highlight ? "ring-2 ring-rose-400/80" : ""
+                  } ${
+                    clickable
+                      ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-2xl active:scale-[0.99]"
+                      : ""
+                  }`}
+                >
+                  {/* Right curved pastel wash + watermark icon */}
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -right-4 bottom-0 top-0 flex w-28 items-center justify-center rounded-l-[56px] ${kpi.washBg}`}
+                  >
+                    <FlaticonIcon
+                      name={kpi.icon}
+                      className={`-translate-x-2 text-5xl ${kpi.watermarkColor}`}
+                    />
+                  </div>
+
+                  {kpi.highlight && (
+                    <span className="absolute right-4 top-3.5 z-10 flex h-2.5 w-2.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+                    </span>
+                  )}
+
+                  <div className="relative z-10 flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-stretch gap-3">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1 shrink-0 rounded-full ${kpi.barColor}`}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <FlaticonIcon
+                            name={kpi.icon}
+                            className={`shrink-0 text-sm ${kpi.iconColor}`}
+                          />
+                          <span className="truncate text-xs font-extrabold text-slate-900">
+                            {kpi.label}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-4xl font-extrabold leading-none tracking-tight text-slate-950">
+                          {kpi.value}
+                        </p>
+                        <p
+                          className={`mt-1.5 truncate text-xs ${
+                            kpi.highlight
+                              ? "font-bold text-rose-600"
+                              : "font-medium text-slate-500"
+                          }`}
+                        >
+                          {kpi.sub}
+                        </p>
+                      </div>
+                    </div>
+
+                    {clickable && (
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform group-hover:translate-x-0.5 ${kpi.chevronBg}`}
+                      >
+                        <FlaticonIcon
+                          name="arrow-small-right"
+                          className="text-base"
+                        />
+                      </span>
+                    )}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </motion.section>
         </div>
       </header>
 
-      <main className="mx-auto -mt-10 max-w-7xl space-y-6 px-6">
+      <main className="mx-auto max-w-7xl space-y-6 px-4 pt-6 sm:px-6">
         {/* Toast feedback */}
         <AnimatePresence>
           {toast && (
@@ -557,71 +766,6 @@ export function AdminDashboardClient({
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* KPI Cards */}
-        <motion.section
-          variants={staggerContainer}
-          initial="hidden"
-          animate="visible"
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          {kpiCards.map((kpi) => {
-            const clickable = Boolean(kpi.onClick);
-            return (
-              <motion.div
-                key={kpi.label}
-                variants={cardEntrance}
-                onClick={kpi.onClick}
-                role={clickable ? "button" : undefined}
-                tabIndex={clickable ? 0 : undefined}
-                onKeyDown={
-                  clickable
-                    ? (e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          kpi.onClick?.();
-                        }
-                      }
-                    : undefined
-                }
-                className={`relative rounded-[24px] border bg-white p-5 shadow-md shadow-blue-950/5 transition ${
-                  kpi.highlight
-                    ? "border-rose-300 ring-2 ring-rose-500/15"
-                    : "border-slate-200/80"
-                } ${
-                  clickable
-                    ? "cursor-pointer hover:border-blue-300 hover:shadow-lg active:scale-[0.99]"
-                    : ""
-                }`}
-              >
-                {kpi.highlight && (
-                  <span className="absolute right-4 top-4 flex h-2.5 w-2.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
-                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
-                  </span>
-                )}
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500">{kpi.label}</span>
-                  <div
-                    className={`flex h-10 w-10 items-center justify-center rounded-2xl ${kpi.accent}`}
-                  >
-                    <FlaticonIcon name={kpi.icon} className="text-lg" />
-                  </div>
-                </div>
-                <p className="mt-3 text-3xl font-extrabold text-slate-900">{kpi.value}</p>
-                <p
-                  className={`mt-1 text-xs ${
-                    kpi.highlight
-                      ? "font-bold text-rose-600"
-                      : "text-slate-500"
-                  }`}
-                >
-                  {kpi.sub}
-                </p>
-              </motion.div>
-            );
-          })}
-        </motion.section>
 
         {/* Primary Tab Switcher + Dedicated Messages CTA */}
         <div className="flex flex-wrap items-center justify-between gap-3">

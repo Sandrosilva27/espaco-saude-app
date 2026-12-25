@@ -42,6 +42,7 @@ import {
   LayoutGrid,
   ListTree,
   Lock,
+  LogOut,
   Mail,
   MapPin,
   Megaphone,
@@ -99,6 +100,7 @@ export type FlaticonIconName =
   | "arrow-left"
   | "arrow-up-right"
   | "lock"
+  | "log-out"
   | "envelope"
   | "phone-call"
   | "id-badge"
@@ -168,6 +170,7 @@ const ICON_MAP: Record<FlaticonIconName, LucideIcon> = {
   "arrow-left": ArrowLeft,
   "arrow-up-right": ArrowUpRight,
   lock: Lock,
+  "log-out": LogOut,
   envelope: Mail,
   "phone-call": Phone,
   "id-badge": IdCard,
